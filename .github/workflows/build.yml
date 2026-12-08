@@ -1,0 +1,33 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (Release)
+        shell: pwsh
+        run: ./Build.ps1 -Config Release
+
+      - name: Check version info
+        shell: pwsh
+        run: |
+          $info = (Get-Item Build/Release/NitroFanControl.exe).VersionInfo
+          if ($info.CompanyName -ne 'Unsigned Hub') { throw "Unexpected CompanyName '$($info.CompanyName)'" }
+          "$($info.ProductName) $($info.FileVersion) by $($info.CompanyName)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NitroFanControl
+          path: Build/Release/NitroFanControl.exe
+          if-no-files-found: error

@@ -1,0 +1,452 @@
+#include "Public/FanControl/NFC_FanController.h"
+
+#include "Public/Core/NFC_Logging.h"
+#include "Public/Hardware/NFC_NitroEcLayout.h"
+#include "Public/Sensors/NFC_CpuMsrSensor.h"
+#include "Public/Sensors/NFC_EcTemperatureSensor.h"
+#include "Public/Sensors/NFC_GpuNvmlSensor.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
+namespace {
+    /**
+     * After throttling ends, keep the fans at 100 % this long so the chip actually
+     * gets back below its limit instead of bouncing on and off the throttle point.
+     */
+    constexpr double ThrottleHoldSeconds = 15.0;
+
+    /** Minimum gap between "EC dropped manual mode" notifications, so a fight with NitroSense can't spam. */
+    constexpr double RecoveryNotifyIntervalSeconds = 60.0;
+
+    using FClock = std::chrono::steady_clock;
+}
+
+FNFC_FanController::~FNFC_FanController() {
+    Stop();
+}
+
+void FNFC_FanController::Start(const FNFC_Settings& InitialSettings, const std::wstring& InSettingsPath) {
+    if (ControlThread.joinable()) {
+        return;
+    }
+    SettingsPath = InSettingsPath;
+    {
+        std::lock_guard Lock(StateMutex);
+        Settings = InitialSettings;
+        Snapshot.bDriverInstalled = FNFC_PawnIODriver::IsDriverInstalled();
+    }
+
+    EmbeddedController.Initialize();
+    CpuMsrSensor = std::make_unique<FNFC_CpuMsrSensor>();
+    CpuEcSensor = std::make_unique<FNFC_EcTemperatureSensor>(EmbeddedController, NFC_NitroEcLayout::CpuTemperatureRegister, "Embedded controller");
+    GpuNvmlSensor = std::make_unique<FNFC_GpuNvmlSensor>();
+    GpuEcSensor = std::make_unique<FNFC_EcTemperatureSensor>(EmbeddedController, NFC_NitroEcLayout::GpuTemperatureRegister, "Embedded controller");
+
+    bStopRequested = false;
+    ControlThread = std::thread([this]() { ControlLoop(); });
+    NFC_LOG(LogFanControl, Log, "Fan controller started");
+}
+
+void FNFC_FanController::Stop() {
+    if (!ControlThread.joinable()) {
+        return;
+    }
+    bStopRequested = true;
+    RequestImmediateUpdate();
+    ControlThread.join();
+
+    CpuMsrSensor->Shutdown();
+    GpuNvmlSensor->Shutdown();
+    EmbeddedController.Shutdown();
+    NFC_LOG(LogFanControl, Log, "Fan controller stopped; fans handed back to the EC");
+}
+
+void FNFC_FanController::EmergencyRestore() {
+    if (!bHoldingManualControl || !EmbeddedController.IsAvailable()) {
+        return;
+    }
+    // Mode registers first: that alone gives the EC its own curve back, which is
+    // what matters for thermals. 0x03 and CoolBoost are restored on the next start
+    // from the persisted values.
+    EmbeddedController.WriteRegister(NFC_NitroEcLayout::CpuFanModeRegister, NFC_NitroEcLayout::CpuFanModeAuto);
+    EmbeddedController.WriteRegister(NFC_NitroEcLayout::GpuFanModeRegister, NFC_NitroEcLayout::GpuFanModeAuto);
+    bHoldingManualControl = false;
+}
+
+void FNFC_FanController::ApplySettings(const FNFC_Settings& NewSettings, bool bPersist) {
+    FNFC_Settings Copy;
+    {
+        std::lock_guard Lock(StateMutex);
+        // The crash-recovery fields are owned by the control thread; never let a UI copy overwrite them.
+        const int SavedUnlock = Settings.SavedUnlockRegisterValue;
+        const int SavedCoolBoost = Settings.SavedCoolBoostValue;
+        Settings = NewSettings;
+        Settings.SavedUnlockRegisterValue = SavedUnlock;
+        Settings.SavedCoolBoostValue = SavedCoolBoost;
+        bSettingsDirty = true;
+        Copy = Settings;
+    }
+    if (bPersist) {
+        PersistSettings(Copy);
+    }
+    RequestImmediateUpdate();
+}
+
+FNFC_Settings FNFC_FanController::GetSettings() const {
+    std::lock_guard Lock(StateMutex);
+    return Settings;
+}
+
+FNFC_ControllerSnapshot FNFC_FanController::GetSnapshot() const {
+    std::lock_guard Lock(StateMutex);
+    return Snapshot;
+}
+
+void FNFC_FanController::GetHistory(std::vector<FNFC_HistorySample>& OutSamples) const {
+    std::lock_guard Lock(StateMutex);
+    OutSamples.assign(History.begin(), History.end());
+}
+
+void FNFC_FanController::RequestImmediateUpdate() {
+    {
+        std::lock_guard Lock(WakeMutex);
+        bWakeRequested = true;
+    }
+    WakeCondition.notify_all();
+}
+
+void FNFC_FanController::PersistSettings(const FNFC_Settings& SettingsToSave) {
+    std::lock_guard Lock(SettingsFileMutex);
+    SettingsToSave.Save(SettingsPath);
+}
+
+bool FNFC_FanController::TakeManualControl(FNFC_Settings& ActiveSettings) {
+    namespace Ec = NFC_NitroEcLayout;
+    bool bAllWritesSucceeded = true;
+    bool bRestoreValuesChanged = false;
+
+    uint8_t UnlockValue = 0;
+    if (!EmbeddedController.ReadRegister(Ec::UnlockRegister, UnlockValue)) {
+        return false;
+    }
+    if (ActiveSettings.SavedUnlockRegisterValue < 0) {
+        // First takeover this session (or ever): remember what to put back.
+        ActiveSettings.SavedUnlockRegisterValue = UnlockValue;
+        bRestoreValuesChanged = true;
+    }
+    if ((UnlockValue & Ec::UnlockBit) == 0) {
+        bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::UnlockRegister, static_cast<uint8_t>(UnlockValue | Ec::UnlockBit));
+    }
+
+    if (ActiveSettings.bDisableCoolBoostWhileManual) {
+        uint8_t CoolBoost = 0;
+        if (EmbeddedController.ReadRegister(Ec::CoolBoostRegister, CoolBoost)) {
+            if (ActiveSettings.SavedCoolBoostValue < 0) {
+                ActiveSettings.SavedCoolBoostValue = CoolBoost;
+                bRestoreValuesChanged = true;
+            }
+            if (CoolBoost != 0) {
+                bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::CoolBoostRegister, 0);
+            }
+        }
+    }
+
+    bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::CpuFanModeRegister, Ec::CpuFanModeManual);
+    bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::GpuFanModeRegister, Ec::GpuFanModeManual);
+
+    if (bRestoreValuesChanged) {
+        // Persist before anything else can go wrong, so a crash still restores correctly next start.
+        {
+            std::lock_guard Lock(StateMutex);
+            Settings.SavedUnlockRegisterValue = ActiveSettings.SavedUnlockRegisterValue;
+            Settings.SavedCoolBoostValue = ActiveSettings.SavedCoolBoostValue;
+        }
+        PersistSettings(ActiveSettings);
+    }
+    bHoldingManualControl = true;
+    return bAllWritesSucceeded;
+}
+
+void FNFC_FanController::ReleaseManualControl(FNFC_Settings& ActiveSettings) {
+    namespace Ec = NFC_NitroEcLayout;
+    const bool bHadRestoreValues = ActiveSettings.SavedUnlockRegisterValue >= 0 || ActiveSettings.SavedCoolBoostValue >= 0;
+    if (!bHoldingManualControl && !bHadRestoreValues) {
+        return;
+    }
+    if (!EmbeddedController.IsAvailable()) {
+        return;
+    }
+
+    EmbeddedController.WriteRegister(Ec::CpuFanModeRegister, Ec::CpuFanModeAuto);
+    EmbeddedController.WriteRegister(Ec::GpuFanModeRegister, Ec::GpuFanModeAuto);
+    if (ActiveSettings.SavedCoolBoostValue >= 0) {
+        EmbeddedController.WriteRegister(Ec::CoolBoostRegister, static_cast<uint8_t>(ActiveSettings.SavedCoolBoostValue));
+    }
+    if (ActiveSettings.SavedUnlockRegisterValue >= 0) {
+        EmbeddedController.WriteRegister(Ec::UnlockRegister, static_cast<uint8_t>(ActiveSettings.SavedUnlockRegisterValue));
+    }
+    bHoldingManualControl = false;
+    NFC_LOG(LogFanControl, Log, "Fans returned to EC auto mode (0x03 restored to 0x%02X)", ActiveSettings.SavedUnlockRegisterValue);
+
+    ActiveSettings.SavedUnlockRegisterValue = -1;
+    ActiveSettings.SavedCoolBoostValue = -1;
+    {
+        std::lock_guard Lock(StateMutex);
+        Settings.SavedUnlockRegisterValue = -1;
+        Settings.SavedCoolBoostValue = -1;
+    }
+    PersistSettings(ActiveSettings);
+}
+
+void FNFC_FanController::ControlLoop() {
+    namespace Ec = NFC_NitroEcLayout;
+
+    const FClock::time_point StartTime = FClock::now();
+    FClock::time_point LastTickTime = StartTime;
+    FClock::time_point LastThrottleTime = StartTime - std::chrono::hours(1);
+    FClock::time_point LastRecoveryNotifyTime = StartTime - std::chrono::hours(1);
+
+    FNFC_Settings ActiveSettings = GetSettings();
+    ENFC_CpuSensorSource InitializedCpuSource = ActiveSettings.CpuSensor;
+    ENFC_GpuSensorSource InitializedGpuSource = ActiveSettings.GpuSensor;
+    bool bCpuPrimaryReady = InitializedCpuSource == ENFC_CpuSensorSource::IntelMsr ? CpuMsrSensor->Initialize() : false;
+    bool bGpuPrimaryReady = InitializedGpuSource == ENFC_GpuSensorSource::Nvml ? GpuNvmlSensor->Initialize() : false;
+
+    int ConsecutiveReadFailures = 0;
+    bool bFailsafeWasActive = false;
+    std::array<float, NFC_FanCount> HysteresisTemperature = {-1.0f, -1.0f};
+    std::array<float, NFC_FanCount> AppliedPercent = {0.0f, 0.0f};
+
+    // A previous session that crashed in manual mode left restore values behind.
+    // If the user is in Auto now, put the EC back the way it was right away.
+    if (ActiveSettings.Mode == ENFC_FanMode::Auto && ActiveSettings.SavedUnlockRegisterValue >= 0) {
+        NFC_LOG(LogFanControl, Warning, "Previous session did not exit cleanly; restoring EC registers");
+        ReleaseManualControl(ActiveSettings);
+    }
+
+    while (true) {
+        const bool bStopping = bStopRequested;
+        const FClock::time_point Now = FClock::now();
+        const float DeltaSeconds = std::clamp(std::chrono::duration<float>(Now - LastTickTime).count(), 0.05f, 5.0f);
+        LastTickTime = Now;
+
+        // --- Settings ---
+        {
+            std::lock_guard Lock(StateMutex);
+            if (bSettingsDirty) {
+                ActiveSettings = Settings;
+                bSettingsDirty = false;
+            }
+        }
+        if (bStopping) {
+            ReleaseManualControl(ActiveSettings);
+            return;
+        }
+
+        // Swap sensor sources only when the user changed them, so NVML is never
+        // touched (and the dGPU never woken) unless it is the selected source.
+        if (ActiveSettings.CpuSensor != InitializedCpuSource) {
+            CpuMsrSensor->Shutdown();
+            InitializedCpuSource = ActiveSettings.CpuSensor;
+            bCpuPrimaryReady = InitializedCpuSource == ENFC_CpuSensorSource::IntelMsr ? CpuMsrSensor->Initialize() : false;
+        }
+        if (ActiveSettings.GpuSensor != InitializedGpuSource) {
+            GpuNvmlSensor->Shutdown();
+            InitializedGpuSource = ActiveSettings.GpuSensor;
+            bGpuPrimaryReady = InitializedGpuSource == ENFC_GpuSensorSource::Nvml ? GpuNvmlSensor->Initialize() : false;
+        }
+
+        // --- Sensors ---
+        FNFC_ControllerSnapshot NewSnapshot;
+        NewSnapshot.bDriverInstalled = Snapshot.bDriverInstalled;
+        NewSnapshot.bEcAvailable = EmbeddedController.IsAvailable();
+        NewSnapshot.Mode = ActiveSettings.Mode;
+
+        if (bCpuPrimaryReady && CpuMsrSensor->ReadTemperature(NewSnapshot.Cpu)) {
+            NewSnapshot.bCpuValid = true;
+            NewSnapshot.CpuSensorName = CpuMsrSensor->GetDisplayName();
+        } else if (CpuEcSensor->ReadTemperature(NewSnapshot.Cpu)) {
+            NewSnapshot.bCpuValid = true;
+            NewSnapshot.CpuSensorName = CpuEcSensor->GetDisplayName();
+        }
+        if (bGpuPrimaryReady && GpuNvmlSensor->ReadTemperature(NewSnapshot.Gpu)) {
+            NewSnapshot.bGpuValid = true;
+            NewSnapshot.GpuSensorName = GpuNvmlSensor->GetDisplayName();
+        } else if (GpuEcSensor->ReadTemperature(NewSnapshot.Gpu)) {
+            NewSnapshot.bGpuValid = true;
+            NewSnapshot.GpuSensorName = GpuEcSensor->GetDisplayName();
+        }
+        // The CPU is the one that throttles first on this chassis; losing it is what
+        // matters. A missing GPU reading alone still counts so a dead EC is caught.
+        if (NewSnapshot.bCpuValid && NewSnapshot.bGpuValid) {
+            ConsecutiveReadFailures = 0;
+        } else {
+            ++ConsecutiveReadFailures;
+            NFC_LOG(LogSensors, Warning, "Temperature read failed (CPU %s, GPU %s), %d in a row",
+                    NewSnapshot.bCpuValid ? "ok" : "failed", NewSnapshot.bGpuValid ? "ok" : "failed", ConsecutiveReadFailures);
+        }
+
+        // --- Fan tachometers ---
+        uint16_t Rpm = 0;
+        NewSnapshot.Fans[0].bRpmValid = EmbeddedController.ReadWord(Ec::CpuFanRpmLowRegister, Ec::CpuFanRpmHighRegister, Rpm);
+        NewSnapshot.Fans[0].Rpm = Rpm;
+        NewSnapshot.Fans[1].bRpmValid = EmbeddedController.ReadWord(Ec::GpuFanRpmLowRegister, Ec::GpuFanRpmHighRegister, Rpm);
+        NewSnapshot.Fans[1].Rpm = Rpm;
+
+        // --- Safety overrides ---
+        const float HottestCelsius = std::max(NewSnapshot.bCpuValid ? NewSnapshot.Cpu.Celsius : 0.0f,
+                                              NewSnapshot.bGpuValid ? NewSnapshot.Gpu.Celsius : 0.0f);
+        const bool bThrottlingNow = (NewSnapshot.bCpuValid && NewSnapshot.Cpu.bThermalThrottling)
+                                 || (NewSnapshot.bGpuValid && NewSnapshot.Gpu.bThermalThrottling);
+        if (bThrottlingNow) {
+            LastThrottleTime = Now;
+        }
+        const bool bThrottleHoldActive = ActiveSettings.bMaxFansWhenThrottling
+                                      && std::chrono::duration<double>(Now - LastThrottleTime).count() < ThrottleHoldSeconds;
+
+        std::string FailsafeReason;
+        if (ConsecutiveReadFailures >= ActiveSettings.FailsafeAfterReadFailures) {
+            FailsafeReason = "Temperature sensor lost";
+        } else if (HottestCelsius >= ActiveSettings.CriticalTemperatureCelsius) {
+            FailsafeReason = "Critical temperature reached";
+        } else if (bThrottleHoldActive) {
+            FailsafeReason = "Thermal throttling detected";
+        }
+        const bool bFailsafeActive = !FailsafeReason.empty();
+        NewSnapshot.bFailsafeActive = bFailsafeActive;
+        NewSnapshot.FailsafeReason = FailsafeReason;
+        if (bFailsafeActive != bFailsafeWasActive) {
+            if (bFailsafeActive) {
+                NFC_LOG(LogFanControl, Warning, "Safety override: %s, fans forced to 100%%", FailsafeReason.c_str());
+            } else {
+                NFC_LOG(LogFanControl, Log, "Safety override cleared");
+            }
+            OnFailsafeChanged.Broadcast(bFailsafeActive, FailsafeReason);
+            bFailsafeWasActive = bFailsafeActive;
+        }
+
+        // --- Target duty per fan ---
+        // A safety override takes manual control even in Auto mode: Acer's own curve
+        // is exactly what fails to max the fans under throttling.
+        const bool bWantManual = NewSnapshot.bEcAvailable && (ActiveSettings.Mode != ENFC_FanMode::Auto || bFailsafeActive);
+        for (int FanIndex = 0; FanIndex < NFC_FanCount; ++FanIndex) {
+            FNFC_FanState& Fan = NewSnapshot.Fans[FanIndex];
+            const FNFC_FanSettings& FanSettings = ActiveSettings.Fans[FanIndex];
+
+            float SourceCelsius = 0.0f;
+            switch (FanSettings.Source) {
+                case ENFC_TemperatureSource::Cpu:
+                    SourceCelsius = NewSnapshot.bCpuValid ? NewSnapshot.Cpu.Celsius : HottestCelsius;
+                    break;
+                case ENFC_TemperatureSource::Gpu:
+                    SourceCelsius = NewSnapshot.bGpuValid ? NewSnapshot.Gpu.Celsius : HottestCelsius;
+                    break;
+                case ENFC_TemperatureSource::Hottest:
+                    SourceCelsius = HottestCelsius;
+                    break;
+            }
+            Fan.SourceTemperatureCelsius = SourceCelsius;
+
+            // Hysteresis: follow rises immediately, but only follow a fall once it
+            // exceeds the band, so small wobbles around a curve point don't make
+            // the fan hunt up and down.
+            float& EffectiveCelsius = HysteresisTemperature[FanIndex];
+            if (EffectiveCelsius < 0.0f || SourceCelsius > EffectiveCelsius) {
+                EffectiveCelsius = SourceCelsius;
+            } else if (SourceCelsius < EffectiveCelsius - ActiveSettings.HysteresisCelsius) {
+                EffectiveCelsius = SourceCelsius + ActiveSettings.HysteresisCelsius;
+            }
+
+            float TargetPercent = 0.0f;
+            switch (ActiveSettings.Mode) {
+                case ENFC_FanMode::Auto:  TargetPercent = 0.0f;                                         break;
+                case ENFC_FanMode::Curve: TargetPercent = FanSettings.Curve.Evaluate(EffectiveCelsius); break;
+                case ENFC_FanMode::Max:   TargetPercent = 100.0f;                                       break;
+            }
+            if (bFailsafeActive) {
+                TargetPercent = 100.0f;
+            }
+            Fan.TargetPercent = TargetPercent;
+
+            if (!bWantManual) {
+                // EC is driving; we don't know its duty, the UI estimates it from RPM.
+                Fan.AppliedPercent = -1.0f;
+                continue;
+            }
+            float& Applied = AppliedPercent[FanIndex];
+            if (!bHoldingManualControl) {
+                // Fresh takeover: start the ramp from the fan's current speed (~7000 RPM at
+                // 100 %), so taking control never drops a spinning fan to 0 and back up.
+                Applied = std::clamp(Fan.Rpm / 70.0f, 0.0f, 100.0f);
+            }
+            if (bFailsafeActive) {
+                Applied = 100.0f;
+            } else if (TargetPercent > Applied) {
+                Applied = std::min(TargetPercent, Applied + ActiveSettings.RampUpPercentPerSecond * DeltaSeconds);
+            } else {
+                Applied = std::max(TargetPercent, Applied - ActiveSettings.RampDownPercentPerSecond * DeltaSeconds);
+            }
+            Fan.AppliedPercent = Applied;
+        }
+
+        // --- Embedded controller ---
+        if (bWantManual) {
+            uint8_t UnlockValue = 0;
+            uint8_t CpuMode = 0;
+            uint8_t GpuMode = 0;
+            const bool bStateRead = EmbeddedController.ReadRegister(Ec::UnlockRegister, UnlockValue)
+                                 && EmbeddedController.ReadRegister(Ec::CpuFanModeRegister, CpuMode)
+                                 && EmbeddedController.ReadRegister(Ec::GpuFanModeRegister, GpuMode);
+            NewSnapshot.UnlockRegisterValue = bStateRead ? UnlockValue : -1;
+            const bool bEcInManual = bStateRead && (UnlockValue & Ec::UnlockBit) != 0
+                                  && CpuMode == Ec::CpuFanModeManual && GpuMode == Ec::GpuFanModeManual;
+            if (!bEcInManual) {
+                const bool bWasHolding = bHoldingManualControl;
+                if (TakeManualControl(ActiveSettings) && bWasHolding) {
+                    // We already had control and the EC dropped it: resume from sleep or NitroSense interfering.
+                    NFC_LOG(LogFanControl, Warning, "EC left manual mode (0x03=0x%02X, CPU 0x%02X, GPU 0x%02X); re-applied", UnlockValue, CpuMode, GpuMode);
+                    if (std::chrono::duration<double>(Now - LastRecoveryNotifyTime).count() > RecoveryNotifyIntervalSeconds) {
+                        LastRecoveryNotifyTime = Now;
+                        OnControlRecovered.Broadcast("The laptop reset its fan mode (sleep or NitroSense). Custom control was re-applied.");
+                    }
+                } else if (!bWasHolding) {
+                    NFC_LOG(LogFanControl, Log, "Took manual fan control (0x03 was 0x%02X)", UnlockValue);
+                }
+            }
+            // Written every tick, not only on change: the EC silently reverts duty
+            // after some events and rewriting is cheap.
+            EmbeddedController.WriteRegister(Ec::CpuFanSpeedRegister, static_cast<uint8_t>(std::lround(AppliedPercent[0])));
+            EmbeddedController.WriteRegister(Ec::GpuFanSpeedRegister, static_cast<uint8_t>(std::lround(AppliedPercent[1])));
+            NewSnapshot.bManualControlActive = true;
+        } else {
+            ReleaseManualControl(ActiveSettings);
+            uint8_t UnlockValue = 0;
+            NewSnapshot.UnlockRegisterValue = EmbeddedController.ReadRegister(Ec::UnlockRegister, UnlockValue) ? UnlockValue : -1;
+        }
+
+        // --- Publish ---
+        {
+            std::lock_guard Lock(StateMutex);
+            NewSnapshot.TickCount = Snapshot.TickCount + 1;
+            Snapshot = NewSnapshot;
+            FNFC_HistorySample Sample;
+            Sample.TimeSeconds = std::chrono::duration<double>(Now - StartTime).count();
+            Sample.CpuCelsius = NewSnapshot.bCpuValid ? NewSnapshot.Cpu.Celsius : 0.0f;
+            Sample.GpuCelsius = NewSnapshot.bGpuValid ? NewSnapshot.Gpu.Celsius : 0.0f;
+            // In auto mode we don't know the EC's duty; approximate it from RPM (≈7000 RPM at 100 %).
+            Sample.CpuFanPercent = NewSnapshot.bManualControlActive ? NewSnapshot.Fans[0].AppliedPercent : std::clamp(NewSnapshot.Fans[0].Rpm / 70.0f, 0.0f, 100.0f);
+            Sample.GpuFanPercent = NewSnapshot.bManualControlActive ? NewSnapshot.Fans[1].AppliedPercent : std::clamp(NewSnapshot.Fans[1].Rpm / 70.0f, 0.0f, 100.0f);
+            History.push_back(Sample);
+            if (History.size() > MaxHistorySamples) {
+                History.pop_front();
+            }
+        }
+
+        // --- Wait for next tick (or an early wake from settings/resume/stop) ---
+        std::unique_lock WakeLock(WakeMutex);
+        WakeCondition.wait_for(WakeLock, std::chrono::milliseconds(ActiveSettings.PollIntervalMs), [this]() { return bWakeRequested; });
+        bWakeRequested = false;
+    }
+}

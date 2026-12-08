@@ -1,0 +1,38 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please attach the log (`%APPDATA%\NitroFanControl\NitroFanControl.log`, or **View log** in the app).
+        If the fans or temperatures look wrong, also attach a probe: `NitroFanControl.exe --probe probe.txt` (read-only, writes nothing to the EC).
+  - type: input
+    id: model
+    attributes:
+      label: Laptop model and BIOS version
+      placeholder: Acer Nitro AN515-57, BIOS V1.20
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Nitro Fan Control version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log / probe output
+      render: text

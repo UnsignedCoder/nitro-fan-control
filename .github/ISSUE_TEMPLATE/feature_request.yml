@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest an idea or another laptop model to support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help?
+  - type: textarea
+    id: probe
+    attributes:
+      label: For new laptop models, a probe dump
+      description: Run `NitroFanControl.exe --probe probe.txt` (read-only) and paste it here, along with the model and BIOS version.
+      render: text

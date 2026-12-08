@@ -1,0 +1,35 @@
+#include <winres.h>
+#include "NFC_ResourceIds.h"
+
+// Embedded application manifest: run elevated (EC + MSR access need it), per-monitor
+// DPI aware, Common Controls v6, UTF-8 code page.
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "NFC_App.manifest"
+
+NFC_IDR_PAWNIO_LPCACPIEC RCDATA "../ThirdParty/PawnIOModules/LpcACPIEC.bin"
+NFC_IDR_PAWNIO_INTELMSR  RCDATA "../ThirdParty/PawnIOModules/IntelMSR.bin"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Unsigned Hub"
+            VALUE "FileDescription", "Nitro Fan Control"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductName", "Nitro Fan Control"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "OriginalFilename", "NitroFanControl.exe"
+            VALUE "InternalName", "NitroFanControl"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Unsigned Hub. MIT License."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

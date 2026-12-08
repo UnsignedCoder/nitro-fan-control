@@ -1,0 +1,23 @@
+# Build output
+/Build/
+/out/
+/dist/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+CMakeUserPresets.json
+
+# Local runtime files (the app writes these to %APPDATA%, but just in case)
+settings.ini
+settings.ini.tmp
+*.log
+probe*.txt
