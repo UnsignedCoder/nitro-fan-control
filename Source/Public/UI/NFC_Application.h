@@ -2,7 +2,9 @@
 
 #include "Public/Config/NFC_Settings.h"
 #include "Public/FanControl/NFC_FanController.h"
+#include "Public/Input/NFC_NitroSenseKey.h"
 #include "Public/UI/NFC_Dashboard.h"
+#include "Public/UI/NFC_SplashScreen.h"
 
 #include <windows.h>
 
@@ -63,6 +65,12 @@ public:
      */
     static constexpr UINT QuitMessage = WM_APP + 11;
 
+    /**
+     * Posted by `NitroFanControl.exe --hide` to send the window to the tray.
+     * @note Accepted from non-elevated processes; hiding the window never changes fan control.
+     */
+    static constexpr UINT HideWindowMessage = WM_APP + 12;
+
 private:
     /** Static trampoline into HandleMessage. */
     static LRESULT CALLBACK WindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam);
@@ -88,7 +96,13 @@ private:
     /** Shows the tray context menu at the cursor. */
     void ShowTrayMenu();
 
-    /** Restores and focuses the main window. */
+    /**
+     * Restores and focuses the main window, playing the splash screen when the window
+     * wasn't already the one in front (and the intro is enabled).
+     * @note Windows normally refuses to let a background app take focus; when the request
+     *       comes from the NitroSense key or a second instance, the window briefly joins the
+     *       input of the app in front so the switch is allowed.
+     */
     void ShowMainWindow();
 
     /** Hides the window to the tray (first time also explains it with a balloon). */
@@ -146,5 +160,11 @@ private:
     FNFC_FanController Controller;
     FNFC_Dashboard Dashboard;
     FNFC_DashboardContext DashboardContext;
+
+    /** Intro animation played over the dashboard whenever the window comes up. */
+    FNFC_SplashScreen SplashScreen;
+
+    /** Background listener for the keyboard's NitroSense key. */
+    FNFC_NitroSenseKey NitroSenseKey;
     std::wstring SettingsPath;
 };

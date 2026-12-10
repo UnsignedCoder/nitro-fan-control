@@ -15,6 +15,7 @@ const FNFC_LogCategory LogSensors{"LogSensors"};
 const FNFC_LogCategory LogFanControl{"LogFanControl"};
 const FNFC_LogCategory LogSettings{"LogSettings"};
 const FNFC_LogCategory LogUserInterface{"LogUserInterface"};
+const FNFC_LogCategory LogInput{"LogInput"};
 
 namespace {
     /** Upper bound of lines kept in memory for the UI; older lines only live in the file. */

@@ -37,9 +37,13 @@ int WINAPI wWinMain(HINSTANCE Instance, HINSTANCE, PWSTR, int) {
             ProbeOutputPath = Arguments[++Index];
         } else if (lstrcmpiW(Arguments[Index], L"--minimized") == 0) {
             bStartMinimized = true;
-        } else if (lstrcmpiW(Arguments[Index], L"--quit") == 0) {
+        } else if (lstrcmpiW(Arguments[Index], L"--quit") == 0 || lstrcmpiW(Arguments[Index], L"--show") == 0 || lstrcmpiW(Arguments[Index], L"--hide") == 0) {
+            // Remote-control switches for the running instance; this process exits right away.
+            const UINT Message = lstrcmpiW(Arguments[Index], L"--quit") == 0 ? FNFC_Application::QuitMessage
+                               : lstrcmpiW(Arguments[Index], L"--show") == 0 ? FNFC_Application::ShowWindowMessage
+                                                                             : FNFC_Application::HideWindowMessage;
             if (HWND Existing = FindWindowW(FNFC_Application::WindowClassName, nullptr)) {
-                PostMessageW(Existing, FNFC_Application::QuitMessage, 0, 0);
+                PostMessageW(Existing, Message, 0, 0);
             }
             LocalFree(Arguments);
             return 0;

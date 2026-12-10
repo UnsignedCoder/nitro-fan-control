@@ -65,6 +65,13 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
       Ten minutes of CPU and GPU temperatures and fan duty, so you can see what a game or a render actually does to your thermals. Hover for exact values.
     </td>
   </tr>
+  <tr>
+    <td>
+      <h3>The NitroSense key opens it</h3>
+      Uninstalled NitroSense? The NitroSense key above the keyboard now brings Nitro Fan Control up from the tray, straight to the front. A short intro animation plays while it comes in; click or press any key to skip it. Both can be turned off under <b>Tuning → App</b>.
+    </td>
+    <td width="58%"><img src="docs/images/splash.png" alt="The intro animation: a spinning fan logo with a loading ring, the Nitro Fan Control title and the Unsigned Hub credit"></td>
+  </tr>
 </table>
 
 ### And also
@@ -79,7 +86,7 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
 ## Getting started
 
 1. Install **PawnIO** from [pawnio.eu](https://pawnio.eu). It's the signed driver that gives the app access to the embedded controller and CPU sensors.
-2. Download `NitroFanControl-1.0.0-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
+2. Download `NitroFanControl-1.1.0-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
 3. Pick **Custom** and shape the curves, or start from a preset. Changes apply instantly and save automatically.
 
 > [!NOTE]
@@ -123,6 +130,8 @@ Every tick the controller does the following:
 |---|---|
 | `--probe <file>` | Read-only hardware report: all 256 EC registers, the decoded fan registers, and every temperature source side by side. Never writes. |
 | `--minimized` | Start hidden in the tray. The Start with Windows task uses this. |
+| `--show` | Bring the running instance up from the tray, the same as the NitroSense key. Handy for a shortcut or a macro. |
+| `--hide` | Send the running instance to the tray. |
 | `--quit` | Ask the running instance to exit. The fans go back to Acer auto. |
 
 Settings live in `%APPDATA%\NitroFanControl\settings.ini` and the log in `NitroFanControl.log` next to it. Both are plain text.
@@ -147,7 +156,8 @@ Source/
 ├─ Public|Private/FanControl    curves and the control loop
 ├─ Public|Private/Config        settings and user presets
 ├─ Public|Private/Diagnostics   --probe
-└─ Public|Private/UI            window, tray, theme, dashboard
+├─ Public|Private/Input         NitroSense key listener
+└─ Public|Private/UI            window, tray, theme, dashboard, intro animation
 ```
 
 ## FAQ

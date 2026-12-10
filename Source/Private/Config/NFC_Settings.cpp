@@ -111,6 +111,10 @@ bool FNFC_Settings::Load(const std::wstring& FilePath) {
             bCloseToTray = IntValue != 0;
         } else if (Key == "StartMinimized") {
             bStartMinimized = IntValue != 0;
+        } else if (Key == "NitroSenseKeyOpensApp") {
+            bNitroSenseKeyOpensApp = IntValue != 0;
+        } else if (Key == "ShowSplashScreen") {
+            bShowSplashScreen = IntValue != 0;
         } else if (Key == "SavedUnlockRegisterValue") {
             SavedUnlockRegisterValue = std::clamp(IntValue, -1, 255);
         } else if (Key == "SavedCoolBoostValue") {
@@ -167,6 +171,8 @@ bool FNFC_Settings::Save(const std::wstring& FilePath) const {
     Out << "GpuSensor=" << static_cast<int>(GpuSensor) << "\n";
     Out << "CloseToTray=" << (bCloseToTray ? 1 : 0) << "\n";
     Out << "StartMinimized=" << (bStartMinimized ? 1 : 0) << "\n";
+    Out << "NitroSenseKeyOpensApp=" << (bNitroSenseKeyOpensApp ? 1 : 0) << "\n";
+    Out << "ShowSplashScreen=" << (bShowSplashScreen ? 1 : 0) << "\n";
     Out << "SavedUnlockRegisterValue=" << SavedUnlockRegisterValue << "\n";
     Out << "SavedCoolBoostValue=" << SavedCoolBoostValue << "\n";
     for (int FanIndex = 0; FanIndex < NFC_FanCount; ++FanIndex) {

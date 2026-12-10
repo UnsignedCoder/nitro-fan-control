@@ -121,6 +121,7 @@ bool FNFC_Application::Initialize(HINSTANCE InInstance, bool bStartMinimized) {
     // Let non-elevated processes ask us to show or quit (UIPI blocks them otherwise).
     ChangeWindowMessageFilterEx(Window, ShowWindowMessage, MSGFLT_ALLOW, nullptr);
     ChangeWindowMessageFilterEx(Window, QuitMessage, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(Window, HideWindowMessage, MSGFLT_ALLOW, nullptr);
 
     // Dark title bar tinted to match the app background.
     const BOOL bDarkMode = TRUE;
@@ -147,6 +148,7 @@ bool FNFC_Application::Initialize(HINSTANCE InInstance, bool bStartMinimized) {
     ImGui_ImplWin32_Init(Window);
     ImGui_ImplDX11_Init(Device, DeviceContext);
     Dashboard.Initialize(Fonts, DpiScale);
+    SplashScreen.Initialize(Fonts, DpiScale);
 
     // --- Controller and its events (marshalled to the UI thread) ---
     HWND TargetWindow = Window;
@@ -160,6 +162,14 @@ bool FNFC_Application::Initialize(HINSTANCE InInstance, bool bStartMinimized) {
     Dashboard.OnStopNitroSenseRequested.Add([this]() { StopNitroSenseService(); });
     Controller.Start(Settings, SettingsPath);
 
+    // --- NitroSense key: always listened for, the setting decides whether it acts ---
+    NitroSenseKey.OnPressed.Add([this]() {
+        if (Controller.GetSettings().bNitroSenseKeyOpensApp) {
+            ShowMainWindow();
+        }
+    });
+    NitroSenseKey.Register(Window);
+
     DashboardContext.bAutostartEnabled = IsAutostartEnabled();
     RefreshNitroSenseState();
     SetTimer(Window, TrayRefreshTimer, 2000, nullptr);
@@ -170,6 +180,9 @@ bool FNFC_Application::Initialize(HINSTANCE InInstance, bool bStartMinimized) {
         bWindowVisible = false;
         bTrayBalloonShown = true;
     } else {
+        if (Settings.bShowSplashScreen) {
+            SplashScreen.Play();
+        }
         ShowWindow(Window, SW_SHOWDEFAULT);
         UpdateWindow(Window);
     }
@@ -231,6 +244,7 @@ void FNFC_Application::RenderFrame() {
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     Dashboard.Draw(Controller, DashboardContext);
+    SplashScreen.Draw();
     ImGui::Render();
 
     const float ClearColor[4] = {0x10 / 255.0f, 0x13 / 255.0f, 0x1A / 255.0f, 1.0f};
@@ -244,6 +258,7 @@ void FNFC_Application::RenderFrame() {
 void FNFC_Application::Shutdown() {
     KillTimer(Window, TrayRefreshTimer);
     KillTimer(Window, NitroSenseCheckTimer);
+    NitroSenseKey.Unregister();
     Controller.Stop();
     UpdateTrayIcon(false);
 
@@ -303,6 +318,7 @@ LRESULT FNFC_Application::HandleMessage(HWND InWindow, UINT Message, WPARAM WPar
             DpiScale = HIWORD(WParam) / 96.0f;
             FNFC_Theme::ApplyStyle(DpiScale);
             Dashboard.SetScale(DpiScale);
+            SplashScreen.SetScale(DpiScale);
             const RECT* Suggested = reinterpret_cast<RECT*>(LParam);
             SetWindowPos(InWindow, nullptr, Suggested->left, Suggested->top, Suggested->right - Suggested->left,
                          Suggested->bottom - Suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -382,8 +398,17 @@ LRESULT FNFC_Application::HandleMessage(HWND InWindow, UINT Message, WPARAM WPar
             return 0;
         }
 
+        case WM_INPUT:
+            NitroSenseKey.HandleRawInput(LParam);
+            // DefWindowProc must still see WM_INPUT so Windows can free the input data.
+            return DefWindowProcW(InWindow, Message, WParam, LParam);
+
         case ShowWindowMessage:
             ShowMainWindow();
+            return 0;
+
+        case HideWindowMessage:
+            HideToTray();
             return 0;
 
         case QuitMessage:
@@ -532,9 +557,40 @@ void FNFC_Application::ShowTrayMenu() {
 }
 
 void FNFC_Application::ShowMainWindow() {
+    const bool bWasHidden = !bWindowVisible;
+    const HWND PreviousForeground = GetForegroundWindow();
+    if (Controller.GetSettings().bShowSplashScreen && (bWasHidden || IsIconic(Window) || PreviousForeground != Window)) {
+        SplashScreen.Play();
+    }
     bWindowVisible = true;
+    if (bWasHidden) {
+        // Render the splash's first frame before showing, so the stale dashboard frame
+        // from when the window was hidden never flashes on screen.
+        RenderFrame();
+    }
     ShowWindow(Window, IsIconic(Window) ? SW_RESTORE : SW_SHOW);
-    SetForegroundWindow(Window);
+
+    // Windows only lets the process that produced the latest input take the foreground.
+    // An empty mouse event (no movement, no buttons) makes that us without the user
+    // noticing anything; the same trick Microsoft PowerToys uses.
+    INPUT EmptyMouseInput = {};
+    EmptyMouseInput.type = INPUT_MOUSE;
+    SendInput(1, &EmptyMouseInput, sizeof(EmptyMouseInput));
+    if (!SetForegroundWindow(Window)) {
+        // Fallback: join the input queue of the app in front for a moment, so our request
+        // counts as coming from it; detach right after.
+        const DWORD ForegroundThread = PreviousForeground ? GetWindowThreadProcessId(PreviousForeground, nullptr) : 0;
+        const DWORD OwnThread = GetCurrentThreadId();
+        const bool bAttached = ForegroundThread != 0 && ForegroundThread != OwnThread && AttachThreadInput(ForegroundThread, OwnThread, TRUE);
+        BringWindowToTop(Window);
+        SetForegroundWindow(Window);
+        if (bAttached) {
+            AttachThreadInput(ForegroundThread, OwnThread, FALSE);
+        }
+    }
+    if (GetForegroundWindow() != Window) {
+        NFC_LOG(LogUserInterface, Warning, "Windows didn't let the window come to the front");
+    }
 }
 
 void FNFC_Application::HideToTray() {

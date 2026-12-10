@@ -70,6 +70,17 @@ public:
      */
     void PushToast(const std::string& Text, ImU32 Color);
 
+    /**
+     * Draws a stylized fan rotor (also used for the splash screen logo).
+     * @param DrawList Target draw list.
+     * @param Center   Rotor center.
+     * @param Radius   Blade tip radius.
+     * @param Angle    Rotation in radians.
+     * @param Color    Blade color.
+     * @param HubColor Color of the hole in the hub; pass a faded card color when fading the rotor out.
+     */
+    static void DrawFanGlyph(ImDrawList* DrawList, const ImVec2& Center, float Radius, float Angle, ImU32 Color, ImU32 HubColor = NFC_Palette::Card);
+
     // --- Events ---
 
     /** User flipped "Start with Windows". Payload: requested state. */
@@ -135,16 +146,6 @@ private:
      * @return True when Value changed.
      */
     bool LabeledSlider(const char* Label, float& Value, float Min, float Max, const char* Format);
-
-    /**
-     * Draws a stylized fan rotor.
-     * @param DrawList Target draw list.
-     * @param Center   Rotor center.
-     * @param Radius   Blade tip radius.
-     * @param Angle    Rotation in radians.
-     * @param Color    Blade color.
-     */
-    static void DrawFanGlyph(ImDrawList* DrawList, const ImVec2& Center, float Radius, float Angle, ImU32 Color);
 
     /**
      * Section caption in small dim capitals.

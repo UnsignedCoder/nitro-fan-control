@@ -38,6 +38,7 @@ extern const FNFC_LogCategory LogSensors;
 extern const FNFC_LogCategory LogFanControl;
 extern const FNFC_LogCategory LogSettings;
 extern const FNFC_LogCategory LogUserInterface;
+extern const FNFC_LogCategory LogInput;
 
 /** One captured log line, kept in memory for the in-app log panel. */
 struct FNFC_LogLine {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 (2026-12-10)
+
+- **The NitroSense key opens the app.** Pressing the NitroSense key brings the window up from the tray and to the front, so the key is useful again after uninstalling NitroSense. It's read as a normal keyboard key, so no Acer software is needed.
+- **Intro animation** whenever the window comes up: a spinning fan logo with a loading ring that fades into the dashboard. Click or press any key to skip it.
+- Both can be turned off under **Tuning → App**.
+- New `--show` and `--hide` switches to bring the running app up or send it to the tray, for shortcuts and macros.
+- The window now reliably comes to the front when opened from the tray, instead of sometimes appearing behind other apps.
+
 ## 1.0.0 (2026-12-08)
 
 First release.

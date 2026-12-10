@@ -753,6 +753,10 @@ void FNFC_Dashboard::DrawTuningPanel(FNFC_FanController& Controller, const FNFC_
         OnAutostartToggled.Broadcast(bAutostart);
     }
     bChanged |= ToggleSwitch("Close button hides to tray", EditedSettings.bCloseToTray);
+    bChanged |= ToggleSwitch("NitroSense key opens the app", EditedSettings.bNitroSenseKeyOpensApp);
+    ImGui::SetItemTooltip("The dedicated NitroSense key above the keyboard brings this window up,\neven while it's hidden in the tray.");
+    bChanged |= ToggleSwitch("Intro animation", EditedSettings.bShowSplashScreen);
+    ImGui::SetItemTooltip("Plays the splash screen whenever the window is brought up.\nClick or press any key to skip it.");
     ImGui::Dummy(ImVec2(0, 2 * S));
     if (ImGui::Button("View log", ImVec2(-1, 0))) {
         bOpenLogPopup = true;
@@ -1045,7 +1049,7 @@ void FNFC_Dashboard::SectionCaption(const char* Text) {
     ImGui::GetWindowDrawList()->AddLine(LineStart, ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x, LineStart.y), NFC_Palette::CardBorder, 1 * Scale);
 }
 
-void FNFC_Dashboard::DrawFanGlyph(ImDrawList* DrawList, const ImVec2& Center, float Radius, float Angle, ImU32 Color) {
+void FNFC_Dashboard::DrawFanGlyph(ImDrawList* DrawList, const ImVec2& Center, float Radius, float Angle, ImU32 Color, ImU32 HubColor) {
     // Five swept blades: an inner arc near the hub and an outer arc offset forward,
     // so each blade reads as a curved fan vane rather than a pie slice.
     constexpr int BladeCount = 5;
@@ -1063,5 +1067,5 @@ void FNFC_Dashboard::DrawFanGlyph(ImDrawList* DrawList, const ImVec2& Center, fl
         DrawList->AddConcavePolyFilled(Outline, ArcSteps * 2, Color);
     }
     DrawList->AddCircleFilled(Center, Radius * 0.30f, Color, 24);
-    DrawList->AddCircleFilled(Center, Radius * 0.14f, NFC_Palette::Card, 16);
+    DrawList->AddCircleFilled(Center, Radius * 0.14f, HubColor, 16);
 }

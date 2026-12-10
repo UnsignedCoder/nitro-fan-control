@@ -137,6 +137,12 @@ struct FNFC_Settings {
     /** Start hidden in the tray (used by the "start with Windows" task). */
     bool bStartMinimized = false;
 
+    /** The keyboard's NitroSense key opens the window (or brings it to the front). */
+    bool bNitroSenseKeyOpensApp = true;
+
+    /** Play the animated intro whenever the window is brought up. */
+    bool bShowSplashScreen = true;
+
     // --- Crash recovery ---
 
     /**
