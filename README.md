@@ -28,7 +28,7 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
     <td width="58%"><img src="docs/images/cards.png" alt="CPU and GPU cards with ring gauges, spinning fan icons, RPM and fan duty"></td>
     <td>
       <h3>Live temperatures and fans</h3>
-      The CPU package temperature comes straight from Intel's thermal sensors. The card also shows where <i>your</i> CPU actually starts throttling (TjMax minus the BIOS offset, 92 °C on this laptop). The GPU temperature comes from the embedded controller, which never wakes the dGPU, or from NVIDIA NVML if you prefer. Both fans show live RPM and duty.
+      The CPU temperature comes straight from Intel's thermal sensors: the fan curve follows the average of all cores, so short spikes on one core don't make the fans surge, while the hottest-core peak is shown on the card and still drives the critical-temperature safety. The card also shows where <i>your</i> CPU actually starts throttling (TjMax minus the BIOS offset, 92 °C on this laptop). The GPU temperature comes from the embedded controller, which never wakes the dGPU, or from NVIDIA NVML if you prefer. Both fans show live RPM and duty.
     </td>
   </tr>
   <tr>
@@ -88,7 +88,7 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
 ## Getting started
 
 1. Install **PawnIO** from [pawnio.eu](https://pawnio.eu). It's the signed driver that gives the app access to the embedded controller and CPU sensors.
-2. Download `NitroFanControl-1.2.1-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
+2. Download `NitroFanControl-1.2.2-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
 3. Pick **Custom** and shape the curves, or start from a preset. Changes apply instantly and save automatically.
 
 > [!NOTE]

@@ -2,8 +2,20 @@
 
 /** One temperature sample plus whether the chip reports it is thermally throttling. */
 struct FNFC_TemperatureReading {
-    /** Temperature in degrees Celsius. */
+    /**
+     * Temperature in degrees Celsius that drives the fan curve and the UI. For the CPU
+     * this is the average across physical cores, which moves far less than the hottest core.
+     */
     float Celsius = 0.0f;
+
+    /**
+     * Hottest point on the chip in °C, or 0 when the source only has one reading.
+     * Safety checks (critical temperature) use this so averaging never hides a hot spot.
+     */
+    float PeakCelsius = 0.0f;
+
+    /** @return The hottest reading available: PeakCelsius when set, else Celsius. */
+    float GetPeakCelsius() const { return PeakCelsius > Celsius ? PeakCelsius : Celsius; }
 
     /** True while the hardware says it is reducing clocks because of heat. */
     bool bThermalThrottling = false;

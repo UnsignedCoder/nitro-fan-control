@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2 (2026-12-10)
+
+- **Steadier fans: the CPU curve now follows the average core temperature.** Before, it followed the hottest core, which jumps 10 °C or more on short bursts and made the fans surge up and down. The big CPU number on the dashboard is now the core average too.
+- The hottest-core peak is still shown on the CPU card ("peak") and still triggers the critical-temperature safety, so averaging never hides a hot spot. Throttle detection is unchanged.
+
 ## 1.2.1 (2026-12-10)
 
 - **Fix: throttling now maxes only the fan of the chip that throttles.** When the CPU throttles, only the CPU fan goes to 100 %, and the same for the GPU. Before, either one maxed both fans. Critical temperature and lost sensors still max both fans.

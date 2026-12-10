@@ -307,8 +307,9 @@ void FNFC_FanController::ControlLoop() {
         NewSnapshot.Fans[1].Rpm = Rpm;
 
         // --- Safety overrides ---
-        const float HottestCelsius = std::max(NewSnapshot.bCpuValid ? NewSnapshot.Cpu.Celsius : 0.0f,
-                                              NewSnapshot.bGpuValid ? NewSnapshot.Gpu.Celsius : 0.0f);
+        // Peak, not average: the CPU curve follows the core average, but safety must see the hottest spot.
+        const float HottestCelsius = std::max(NewSnapshot.bCpuValid ? NewSnapshot.Cpu.GetPeakCelsius() : 0.0f,
+                                              NewSnapshot.bGpuValid ? NewSnapshot.Gpu.GetPeakCelsius() : 0.0f);
         const std::array<bool, NFC_FanCount> bThrottlingNow = {NewSnapshot.bCpuValid && NewSnapshot.Cpu.bThermalThrottling,
                                                                NewSnapshot.bGpuValid && NewSnapshot.Gpu.bThermalThrottling};
         std::array<bool, NFC_FanCount> bThrottleHold = {};
@@ -370,16 +371,19 @@ void FNFC_FanController::ControlLoop() {
             const FNFC_FanSettings& FanSettings = ActiveSettings.Fans[FanIndex];
             Fan.Mode = ActiveSettings.FanModes[FanIndex];
 
+            // Curve inputs use the steady reading (CPU core average), not the safety peak.
+            const float HottestCurveCelsius = std::max(NewSnapshot.bCpuValid ? NewSnapshot.Cpu.Celsius : 0.0f,
+                                                       NewSnapshot.bGpuValid ? NewSnapshot.Gpu.Celsius : 0.0f);
             float SourceCelsius = 0.0f;
             switch (FanSettings.Source) {
                 case ENFC_TemperatureSource::Cpu:
-                    SourceCelsius = NewSnapshot.bCpuValid ? NewSnapshot.Cpu.Celsius : HottestCelsius;
+                    SourceCelsius = NewSnapshot.bCpuValid ? NewSnapshot.Cpu.Celsius : HottestCurveCelsius;
                     break;
                 case ENFC_TemperatureSource::Gpu:
-                    SourceCelsius = NewSnapshot.bGpuValid ? NewSnapshot.Gpu.Celsius : HottestCelsius;
+                    SourceCelsius = NewSnapshot.bGpuValid ? NewSnapshot.Gpu.Celsius : HottestCurveCelsius;
                     break;
                 case ENFC_TemperatureSource::Hottest:
-                    SourceCelsius = HottestCelsius;
+                    SourceCelsius = HottestCurveCelsius;
                     break;
             }
             Fan.SourceTemperatureCelsius = SourceCelsius;

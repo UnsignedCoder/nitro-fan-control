@@ -337,6 +337,11 @@ void FNFC_Dashboard::DrawSensorCard(ENFC_FanId FanId, const FNFC_ControllerSnaps
     if (SensorText.empty()) {
         SensorText = "no sensor";
     }
+    if (bValid && Reading.PeakCelsius > 0.0f) {
+        char PeakText[32];
+        snprintf(PeakText, sizeof(PeakText), "  \xC2\xB7  peak %.0f\xC2\xB0", Reading.GetPeakCelsius());
+        SensorText += PeakText;
+    }
     if (bValid && Reading.ThrottleCelsius > 0.0f) {
         char ThrottleText[48];
         snprintf(ThrottleText, sizeof(ThrottleText), "  \xC2\xB7  throttles at %.0f\xC2\xB0", Reading.ThrottleCelsius);
