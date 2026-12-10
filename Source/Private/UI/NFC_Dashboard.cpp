@@ -775,7 +775,7 @@ void FNFC_Dashboard::DrawTuningPanel(FNFC_FanController& Controller, const FNFC_
     bChanged |= ToggleSwitch("Max fans while throttling", EditedSettings.bMaxFansWhenThrottling);
     ImGui::SetItemTooltip("When the CPU or GPU reports thermal throttling, that chip's own fan goes\nto 100%% for at least 15 seconds, whatever its mode or curve (even Auto).\nThe other fan keeps its normal mode.");
     bChanged |= LabeledSlider("Critical temperature", EditedSettings.CriticalTemperatureCelsius, 80.0f, 100.0f, "%.0f\xC2\xB0" "C");
-    ImGui::SetItemTooltip("At or above this, both fans run at 100%% in every mode.");
+    ImGui::SetItemTooltip("When the CPU or GPU reaches this, that chip's own fan runs at 100%%\nfor at least 15 seconds in every mode. The other fan keeps its normal mode.");
     bChanged |= ToggleSwitch("CoolBoost off while in control", EditedSettings.bDisableCoolBoostWhileManual);
 
     SectionCaption("SENSORS");

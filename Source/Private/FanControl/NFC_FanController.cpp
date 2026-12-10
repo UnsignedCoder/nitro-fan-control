@@ -12,10 +12,10 @@
 
 namespace {
     /**
-     * After throttling ends, keep the fans at 100 % this long so the chip actually
-     * gets back below its limit instead of bouncing on and off the throttle point.
+     * After throttling or a critical temperature ends, keep that chip's fan at 100 % this
+     * long so the chip actually gets back below its limit instead of bouncing on and off it.
      */
-    constexpr double ThrottleHoldSeconds = 15.0;
+    constexpr double SafetyHoldSeconds = 15.0;
 
     /** Minimum gap between "EC dropped manual mode" notifications, so a fight with NitroSense can't spam. */
     constexpr double RecoveryNotifyIntervalSeconds = 60.0;
@@ -213,6 +213,7 @@ void FNFC_FanController::ControlLoop() {
     FClock::time_point LastTickTime = StartTime;
     // Per chip, indexed like the fans: [0] CPU, [1] GPU. Throttling maxes only the throttling chip's fan.
     std::array<FClock::time_point, NFC_FanCount> LastThrottleTimes = {StartTime - std::chrono::hours(1), StartTime - std::chrono::hours(1)};
+    std::array<FClock::time_point, NFC_FanCount> LastCriticalTimes = LastThrottleTimes;
     FClock::time_point LastRecoveryNotifyTime = StartTime - std::chrono::hours(1);
 
     FNFC_Settings ActiveSettings = GetSettings();
@@ -308,35 +309,52 @@ void FNFC_FanController::ControlLoop() {
 
         // --- Safety overrides ---
         // Peak, not average: the CPU curve follows the core average, but safety must see the hottest spot.
-        const float HottestCelsius = std::max(NewSnapshot.bCpuValid ? NewSnapshot.Cpu.GetPeakCelsius() : 0.0f,
-                                              NewSnapshot.bGpuValid ? NewSnapshot.Gpu.GetPeakCelsius() : 0.0f);
+        const std::array<float, NFC_FanCount> PeakCelsius = {NewSnapshot.bCpuValid ? NewSnapshot.Cpu.GetPeakCelsius() : 0.0f,
+                                                             NewSnapshot.bGpuValid ? NewSnapshot.Gpu.GetPeakCelsius() : 0.0f};
         const std::array<bool, NFC_FanCount> bThrottlingNow = {NewSnapshot.bCpuValid && NewSnapshot.Cpu.bThermalThrottling,
                                                                NewSnapshot.bGpuValid && NewSnapshot.Gpu.bThermalThrottling};
         std::array<bool, NFC_FanCount> bThrottleHold = {};
+        std::array<bool, NFC_FanCount> bCriticalHold = {};
         for (int ChipIndex = 0; ChipIndex < NFC_FanCount; ++ChipIndex) {
             if (bThrottlingNow[ChipIndex]) {
                 LastThrottleTimes[ChipIndex] = Now;
             }
+            if (PeakCelsius[ChipIndex] >= ActiveSettings.CriticalTemperatureCelsius) {
+                LastCriticalTimes[ChipIndex] = Now;
+            }
             bThrottleHold[ChipIndex] = ActiveSettings.bMaxFansWhenThrottling
-                                    && std::chrono::duration<double>(Now - LastThrottleTimes[ChipIndex]).count() < ThrottleHoldSeconds;
+                                    && std::chrono::duration<double>(Now - LastThrottleTimes[ChipIndex]).count() < SafetyHoldSeconds;
+            bCriticalHold[ChipIndex] = std::chrono::duration<double>(Now - LastCriticalTimes[ChipIndex]).count() < SafetyHoldSeconds;
         }
 
-        // Sensor loss and critical temperature force both fans: the heat pipes are shared
-        // and a missing reading leaves nothing to judge by. Throttling forces only the fan
-        // of the chip that throttles.
+        // Throttling and critical temperature force only the fan of the chip that is too hot:
+        // fan 0 cools the CPU, fan 1 the GPU. Only sensor loss forces both, since a missing
+        // reading leaves nothing to judge by.
         std::string FailsafeReason;
         std::array<bool, NFC_FanCount> bForcedMax = {};
         if (ConsecutiveReadFailures >= ActiveSettings.FailsafeAfterReadFailures) {
             FailsafeReason = "Temperature sensor lost";
             bForcedMax = {true, true};
-        } else if (HottestCelsius >= ActiveSettings.CriticalTemperatureCelsius) {
-            FailsafeReason = "Critical temperature reached";
-            bForcedMax = {true, true};
-        } else if (bThrottleHold[0] || bThrottleHold[1]) {
-            FailsafeReason = bThrottleHold[0] && bThrottleHold[1] ? "CPU and GPU thermal throttling"
-                           : bThrottleHold[0]                     ? "CPU thermal throttling"
-                                                                  : "GPU thermal throttling";
-            bForcedMax = bThrottleHold;
+        } else {
+            // Per chip, critical wins over throttling for the label; both holds last 15 s,
+            // so the text stays put instead of flipping every tick near the limit.
+            constexpr const char* ChipNames[NFC_FanCount] = {"CPU", "GPU"};
+            std::array<const char*, NFC_FanCount> ChipReasons = {};
+            for (int ChipIndex = 0; ChipIndex < NFC_FanCount; ++ChipIndex) {
+                bForcedMax[ChipIndex] = bCriticalHold[ChipIndex] || bThrottleHold[ChipIndex];
+                ChipReasons[ChipIndex] = bCriticalHold[ChipIndex] ? "critical temperature"
+                                       : bThrottleHold[ChipIndex] ? "thermal throttling"
+                                                                  : nullptr;
+            }
+            if (ChipReasons[0] && ChipReasons[1] && std::string(ChipReasons[0]) == ChipReasons[1]) {
+                FailsafeReason = std::string("CPU and GPU ") + ChipReasons[0];
+            } else {
+                for (int ChipIndex = 0; ChipIndex < NFC_FanCount; ++ChipIndex) {
+                    if (ChipReasons[ChipIndex]) {
+                        FailsafeReason += (FailsafeReason.empty() ? "" : ", ") + std::string(ChipNames[ChipIndex]) + " " + ChipReasons[ChipIndex];
+                    }
+                }
+            }
         }
         const bool bFailsafeActive = !FailsafeReason.empty();
         NewSnapshot.bFailsafeActive = bFailsafeActive;

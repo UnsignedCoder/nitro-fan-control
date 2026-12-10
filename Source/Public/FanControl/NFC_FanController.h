@@ -69,8 +69,8 @@ struct FNFC_ControllerSnapshot {
 
     /**
      * True while a safety override forces at least one fan to 100 %.
-     * Sensor loss and critical temperature force both fans; throttling forces only
-     * the fan of the chip that throttles. See FNFC_FanState::bForcedMax per fan.
+     * Sensor loss forces both fans; throttling and critical temperature force only
+     * the fan of the chip affected. See FNFC_FanState::bForcedMax per fan.
      */
     bool bFailsafeActive = false;
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3 (2026-12-10)
+
+- **Fix: a hot CPU no longer maxes the GPU fan (and the other way round).** The critical-temperature safety now works per chip, like throttling: when the CPU reaches the limit, only the CPU fan goes to 100 %. Before, it maxed both fans. Because the default limit (92 °C) is also where this CPU starts throttling, every CPU throttle maxed the GPU fan too.
+- The critical-temperature override is now held for 15 s, like the throttling one, so the safety message no longer flips back and forth every second near the limit.
+- Only a lost temperature sensor still maxes both fans.
+
 ## 1.2.2 (2026-12-10)
 
 - **Steadier fans: the CPU curve now follows the average core temperature.** Before, it followed the hottest core, which jumps 10 °C or more on short bursts and made the fans surge up and down. The big CPU number on the dashboard is now the core average too.

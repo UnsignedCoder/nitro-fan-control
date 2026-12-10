@@ -52,7 +52,7 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
       Fans go to 100 % in <b>every</b> mode, Auto included, when:
       <ul>
         <li>the CPU or GPU reports thermal throttling: only that chip's fan, held for 15 s after it stops</li>
-        <li>any temperature reaches the critical limit (92 °C by default): both fans</li>
+        <li>the CPU or GPU reaches the critical limit (92 °C by default): only that chip's fan, held for 15 s</li>
         <li>the sensors stop answering: both fans</li>
       </ul>
       Hysteresis and separate spin-up and spin-down speeds keep the fans from hunting up and down.
@@ -88,7 +88,7 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
 ## Getting started
 
 1. Install **PawnIO** from [pawnio.eu](https://pawnio.eu). It's the signed driver that gives the app access to the embedded controller and CPU sensors.
-2. Download `NitroFanControl-1.2.2-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
+2. Download `NitroFanControl-1.2.3-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
 3. Pick **Custom** and shape the curves, or start from a preset. Changes apply instantly and save automatically.
 
 > [!NOTE]
