@@ -379,7 +379,7 @@ LRESULT FNFC_Application::HandleMessage(HWND InWindow, UINT Message, WPARAM WPar
         case RecoveredMessage: {
             FNFC_PostedEvent* Event = reinterpret_cast<FNFC_PostedEvent*>(LParam);
             if (Message == FailsafeMessage) {
-                Dashboard.PushToast(Event->bActive ? "Safety override: " + Event->Text + ". Both fans at 100%." : "Safety override cleared.",
+                Dashboard.PushToast(Event->bActive ? "Safety override: " + Event->Text + "." : "Safety override cleared.",
                                     Event->bActive ? NFC_Palette::Hot : NFC_Palette::Good);
             } else {
                 Dashboard.PushToast(Event->Text, NFC_Palette::Warm);
@@ -390,7 +390,7 @@ LRESULT FNFC_Application::HandleMessage(HWND InWindow, UINT Message, WPARAM WPar
                 Balloon.uID = TrayIconId;
                 Balloon.uFlags = NIF_INFO;
                 Balloon.dwInfoFlags = NIIF_WARNING;
-                wcscpy_s(Balloon.szInfoTitle, L"Fans at 100%");
+                wcscpy_s(Balloon.szInfoTitle, L"Fan safety override");
                 MultiByteToWideChar(CP_UTF8, 0, Event->Text.c_str(), -1, Balloon.szInfo, ARRAYSIZE(Balloon.szInfo));
                 Shell_NotifyIconW(NIM_MODIFY, &Balloon);
             }
@@ -502,10 +502,13 @@ void FNFC_Application::UpdateTrayIcon(bool bAdd) {
         swprintf_s(Gpu, L"%.0f°C", State.Gpu.Celsius);
     }
     // szTip holds 128 characters; this stays well under it.
-    swprintf_s(IconData.szTip, L"Nitro Fan Control\nCPU %s · %d RPM · %s\nGPU %s · %d RPM · %s%s",
-               Cpu, State.Fans[0].Rpm, ModeNames[static_cast<int>(State.Fans[0].Mode)],
-               Gpu, State.Fans[1].Rpm, ModeNames[static_cast<int>(State.Fans[1].Mode)],
-               State.bFailsafeActive ? L"\nSafety override: fans 100%" : L"");
+    // A fan forced by a safety override shows that instead of its mode.
+    auto FanLabel = [&State](int FanIndex) {
+        return State.Fans[FanIndex].bForcedMax ? L"Safety 100%" : ModeNames[static_cast<int>(State.Fans[FanIndex].Mode)];
+    };
+    swprintf_s(IconData.szTip, L"Nitro Fan Control\nCPU %s · %d RPM · %s\nGPU %s · %d RPM · %s",
+               Cpu, State.Fans[0].Rpm, FanLabel(0),
+               Gpu, State.Fans[1].Rpm, FanLabel(1));
 
     static bool bIconAdded = false;
     if (bAdd || !bIconAdded) {

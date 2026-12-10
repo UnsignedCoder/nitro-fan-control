@@ -49,11 +49,11 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
   <tr>
     <td>
       <h3>Safety first</h3>
-      Both fans go to 100 % in <b>every</b> mode, Auto included, when:
+      Fans go to 100 % in <b>every</b> mode, Auto included, when:
       <ul>
-        <li>the CPU or GPU reports thermal throttling (and stay there for 15 s after it stops)</li>
-        <li>any temperature reaches the critical limit (92 °C by default)</li>
-        <li>the sensors stop answering</li>
+        <li>the CPU or GPU reports thermal throttling: only that chip's fan, held for 15 s after it stops</li>
+        <li>any temperature reaches the critical limit (92 °C by default): both fans</li>
+        <li>the sensors stop answering: both fans</li>
       </ul>
       Hysteresis and separate spin-up and spin-down speeds keep the fans from hunting up and down.
     </td>
@@ -88,7 +88,7 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
 ## Getting started
 
 1. Install **PawnIO** from [pawnio.eu](https://pawnio.eu). It's the signed driver that gives the app access to the embedded controller and CPU sensors.
-2. Download `NitroFanControl-1.2.0-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
+2. Download `NitroFanControl-1.2.1-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
 3. Pick **Custom** and shape the curves, or start from a preset. Changes apply instantly and save automatically.
 
 > [!NOTE]
@@ -177,9 +177,9 @@ Acer's NitroSense service (`PSSvc`) can reset the fan mode. The app re-applies y
 </details>
 
 <details>
-<summary><b>It says "Thermal throttling detected" and the fans stay at 100 %</b></summary>
+<summary><b>It says "CPU thermal throttling" and the CPU fan stays at 100 %</b></summary>
 
-That's the CPU's own throttle flag. Acer programs a TCC offset, so this i7-11800H starts throttling at 92 °C instead of 100 °C. While it's set, both fans run flat out, which is exactly what NitroSense doesn't do. You can turn this off in <b>Tuning → Max fans while throttling</b>.
+That's the CPU's own throttle flag. Acer programs a TCC offset, so this i7-11800H starts throttling at 92 °C instead of 100 °C. While it's set, the CPU fan runs flat out (the GPU fan keeps its own mode unless the GPU throttles too), which is exactly what NitroSense doesn't do. You can turn this off in <b>Tuning → Max fans while throttling</b>.
 </details>
 
 <details>

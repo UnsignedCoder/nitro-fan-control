@@ -211,7 +211,8 @@ void FNFC_FanController::ControlLoop() {
 
     const FClock::time_point StartTime = FClock::now();
     FClock::time_point LastTickTime = StartTime;
-    FClock::time_point LastThrottleTime = StartTime - std::chrono::hours(1);
+    // Per chip, indexed like the fans: [0] CPU, [1] GPU. Throttling maxes only the throttling chip's fan.
+    std::array<FClock::time_point, NFC_FanCount> LastThrottleTimes = {StartTime - std::chrono::hours(1), StartTime - std::chrono::hours(1)};
     FClock::time_point LastRecoveryNotifyTime = StartTime - std::chrono::hours(1);
 
     FNFC_Settings ActiveSettings = GetSettings();
@@ -221,7 +222,7 @@ void FNFC_FanController::ControlLoop() {
     bool bGpuPrimaryReady = InitializedGpuSource == ENFC_GpuSensorSource::Nvml ? GpuNvmlSensor->Initialize() : false;
 
     int ConsecutiveReadFailures = 0;
-    bool bFailsafeWasActive = false;
+    std::string LastFailsafeText;
     std::array<float, NFC_FanCount> HysteresisTemperature = {-1.0f, -1.0f};
     std::array<float, NFC_FanCount> AppliedPercent = {0.0f, 0.0f};
     // Per fan: was it driven from here last tick? A fan leaving Auto starts its ramp from its current speed.
@@ -308,33 +309,50 @@ void FNFC_FanController::ControlLoop() {
         // --- Safety overrides ---
         const float HottestCelsius = std::max(NewSnapshot.bCpuValid ? NewSnapshot.Cpu.Celsius : 0.0f,
                                               NewSnapshot.bGpuValid ? NewSnapshot.Gpu.Celsius : 0.0f);
-        const bool bThrottlingNow = (NewSnapshot.bCpuValid && NewSnapshot.Cpu.bThermalThrottling)
-                                 || (NewSnapshot.bGpuValid && NewSnapshot.Gpu.bThermalThrottling);
-        if (bThrottlingNow) {
-            LastThrottleTime = Now;
+        const std::array<bool, NFC_FanCount> bThrottlingNow = {NewSnapshot.bCpuValid && NewSnapshot.Cpu.bThermalThrottling,
+                                                               NewSnapshot.bGpuValid && NewSnapshot.Gpu.bThermalThrottling};
+        std::array<bool, NFC_FanCount> bThrottleHold = {};
+        for (int ChipIndex = 0; ChipIndex < NFC_FanCount; ++ChipIndex) {
+            if (bThrottlingNow[ChipIndex]) {
+                LastThrottleTimes[ChipIndex] = Now;
+            }
+            bThrottleHold[ChipIndex] = ActiveSettings.bMaxFansWhenThrottling
+                                    && std::chrono::duration<double>(Now - LastThrottleTimes[ChipIndex]).count() < ThrottleHoldSeconds;
         }
-        const bool bThrottleHoldActive = ActiveSettings.bMaxFansWhenThrottling
-                                      && std::chrono::duration<double>(Now - LastThrottleTime).count() < ThrottleHoldSeconds;
 
+        // Sensor loss and critical temperature force both fans: the heat pipes are shared
+        // and a missing reading leaves nothing to judge by. Throttling forces only the fan
+        // of the chip that throttles.
         std::string FailsafeReason;
+        std::array<bool, NFC_FanCount> bForcedMax = {};
         if (ConsecutiveReadFailures >= ActiveSettings.FailsafeAfterReadFailures) {
             FailsafeReason = "Temperature sensor lost";
+            bForcedMax = {true, true};
         } else if (HottestCelsius >= ActiveSettings.CriticalTemperatureCelsius) {
             FailsafeReason = "Critical temperature reached";
-        } else if (bThrottleHoldActive) {
-            FailsafeReason = "Thermal throttling detected";
+            bForcedMax = {true, true};
+        } else if (bThrottleHold[0] || bThrottleHold[1]) {
+            FailsafeReason = bThrottleHold[0] && bThrottleHold[1] ? "CPU and GPU thermal throttling"
+                           : bThrottleHold[0]                     ? "CPU thermal throttling"
+                                                                  : "GPU thermal throttling";
+            bForcedMax = bThrottleHold;
         }
         const bool bFailsafeActive = !FailsafeReason.empty();
         NewSnapshot.bFailsafeActive = bFailsafeActive;
         NewSnapshot.FailsafeReason = FailsafeReason;
-        if (bFailsafeActive != bFailsafeWasActive) {
+        for (int FanIndex = 0; FanIndex < NFC_FanCount; ++FanIndex) {
+            NewSnapshot.Fans[FanIndex].bForcedMax = bForcedMax[FanIndex];
+        }
+        // Announce on every change of reason or affected fans, e.g. the GPU joining a CPU throttle.
+        const std::string FailsafeText = bFailsafeActive ? FailsafeReason + ", " + NewSnapshot.GetForcedFansLabel() + " at 100%" : std::string();
+        if (FailsafeText != LastFailsafeText) {
             if (bFailsafeActive) {
-                NFC_LOG(LogFanControl, Warning, "Safety override: %s, fans forced to 100%%", FailsafeReason.c_str());
+                NFC_LOG(LogFanControl, Warning, "Safety override: %s", FailsafeText.c_str());
             } else {
                 NFC_LOG(LogFanControl, Log, "Safety override cleared");
             }
-            OnFailsafeChanged.Broadcast(bFailsafeActive, FailsafeReason);
-            bFailsafeWasActive = bFailsafeActive;
+            OnFailsafeChanged.Broadcast(bFailsafeActive, FailsafeText);
+            LastFailsafeText = FailsafeText;
         }
 
         // --- Target duty per fan ---
@@ -344,7 +362,7 @@ void FNFC_FanController::ControlLoop() {
         // the other is driven from here.
         std::array<bool, NFC_FanCount> ManualFans = {};
         for (int FanIndex = 0; FanIndex < NFC_FanCount; ++FanIndex) {
-            ManualFans[FanIndex] = NewSnapshot.bEcAvailable && (ActiveSettings.FanModes[FanIndex] != ENFC_FanMode::Auto || bFailsafeActive);
+            ManualFans[FanIndex] = NewSnapshot.bEcAvailable && (ActiveSettings.FanModes[FanIndex] != ENFC_FanMode::Auto || bForcedMax[FanIndex]);
         }
         const bool bWantManual = std::find(ManualFans.begin(), ManualFans.end(), true) != ManualFans.end();
         for (int FanIndex = 0; FanIndex < NFC_FanCount; ++FanIndex) {
@@ -382,7 +400,7 @@ void FNFC_FanController::ControlLoop() {
                 case ENFC_FanMode::Curve: TargetPercent = FanSettings.Curve.Evaluate(EffectiveCelsius); break;
                 case ENFC_FanMode::Max:   TargetPercent = 100.0f;                                       break;
             }
-            if (bFailsafeActive) {
+            if (Fan.bForcedMax) {
                 TargetPercent = 100.0f;
             }
             Fan.TargetPercent = TargetPercent;
@@ -400,7 +418,7 @@ void FNFC_FanController::ControlLoop() {
                 // 100 %), so taking control never drops a spinning fan to 0 and back up.
                 Applied = std::clamp(Fan.Rpm / 70.0f, 0.0f, 100.0f);
             }
-            if (bFailsafeActive) {
+            if (Fan.bForcedMax) {
                 Applied = 100.0f;
             } else if (TargetPercent > Applied) {
                 Applied = std::min(TargetPercent, Applied + ActiveSettings.RampUpPercentPerSecond * DeltaSeconds);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 (2026-12-10)
+
+- **Fix: throttling now maxes only the fan of the chip that throttles.** When the CPU throttles, only the CPU fan goes to 100 %, and the same for the GPU. Before, either one maxed both fans. Critical temperature and lost sensors still max both fans.
+- The status chip, fan cards, tray tooltip and notifications now say which fan the safety override is driving.
+
 ## 1.2.0 (2026-12-10)
 
 - **Separate mode per fan.** The CPU and GPU fans can now each be on Auto, Custom or Max, like in NitroSense. For example, keep the CPU fan on your curve and pin the GPU fan at Max. The switch is next to "Follows" in the curve editor and applies to the fan tab you have open.

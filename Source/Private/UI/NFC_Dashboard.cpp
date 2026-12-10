@@ -221,7 +221,7 @@ void FNFC_Dashboard::DrawHeader(FNFC_FanController& Controller, const FNFC_Contr
         ChipX = ImGui::GetItemRectMax().x + 8 * S;
     } else if (State.bFailsafeActive) {
         char Text[160];
-        snprintf(Text, sizeof(Text), "%s  \xC2\xB7  fans at 100%%", State.FailsafeReason.c_str());
+        snprintf(Text, sizeof(Text), "%s  \xC2\xB7  %s at 100%%", State.FailsafeReason.c_str(), State.GetForcedFansLabel());
         DrawChip(Text, NFC_Palette::Hot, true);
     } else if (State.Fans[0].Mode == State.Fans[1].Mode) {
         switch (State.Fans[0].Mode) {
@@ -389,7 +389,7 @@ void FNFC_Dashboard::DrawSensorCard(ENFC_FanId FanId, const FNFC_ControllerSnaps
     Y += BarHeight + 12 * S;
     char Footer[96];
     static const char* const SourceNames[] = {"CPU", "GPU", "hottest chip"};
-    if (State.bFailsafeActive) {
+    if (Fan.bForcedMax) {
         snprintf(Footer, sizeof(Footer), "Safety override  \xC2\xB7  100%%");
     } else if (!bManual) {
         snprintf(Footer, sizeof(Footer), "Acer automatic control");
@@ -768,7 +768,7 @@ void FNFC_Dashboard::DrawTuningPanel(FNFC_FanController& Controller, const FNFC_
 
     SectionCaption("SAFETY");
     bChanged |= ToggleSwitch("Max fans while throttling", EditedSettings.bMaxFansWhenThrottling);
-    ImGui::SetItemTooltip("When the CPU or GPU reports thermal throttling, both fans go to 100%%\nfor at least 15 seconds, whatever mode or curve is active (even Auto).");
+    ImGui::SetItemTooltip("When the CPU or GPU reports thermal throttling, that chip's own fan goes\nto 100%% for at least 15 seconds, whatever its mode or curve (even Auto).\nThe other fan keeps its normal mode.");
     bChanged |= LabeledSlider("Critical temperature", EditedSettings.CriticalTemperatureCelsius, 80.0f, 100.0f, "%.0f\xC2\xB0" "C");
     ImGui::SetItemTooltip("At or above this, both fans run at 100%% in every mode.");
     bChanged |= ToggleSwitch("CoolBoost off while in control", EditedSettings.bDisableCoolBoostWhileManual);

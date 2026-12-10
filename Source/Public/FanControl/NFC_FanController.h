@@ -34,6 +34,9 @@ struct FNFC_FanState {
 
     /** False when the tachometer could not be read this tick. */
     bool bRpmValid = false;
+
+    /** A safety override forces this fan to 100 % this tick, whatever its mode. */
+    bool bForcedMax = false;
 };
 
 /** Everything the UI shows, copied out of the control thread once per tick. */
@@ -64,7 +67,11 @@ struct FNFC_ControllerSnapshot {
     /** True while we hold the EC in manual mode. */
     bool bManualControlActive = false;
 
-    /** True while a safety override (critical temp, sensor loss, throttling) forces 100 %. */
+    /**
+     * True while a safety override forces at least one fan to 100 %.
+     * Sensor loss and critical temperature force both fans; throttling forces only
+     * the fan of the chip that throttles. See FNFC_FanState::bForcedMax per fan.
+     */
     bool bFailsafeActive = false;
 
     /** Human-readable reason for bFailsafeActive. */
@@ -75,6 +82,14 @@ struct FNFC_ControllerSnapshot {
 
     /** Increments every tick; lets the UI tell fresh data from stale. */
     uint64_t TickCount = 0;
+
+    /** "both fans", "CPU fan" or "GPU fan": which fans the safety override forces to 100 %. */
+    const char* GetForcedFansLabel() const {
+        if (Fans[0].bForcedMax && Fans[1].bForcedMax) {
+            return "both fans";
+        }
+        return Fans[0].bForcedMax ? "CPU fan" : "GPU fan";
+    }
 };
 
 /** One point of the rolling history graph. */
