@@ -3,7 +3,7 @@
 #include "imgui.h"
 
 /** Version shown in the UI; keep in sync with VERSIONINFO in NFC_Resources.rc and the release tag. */
-constexpr const char* NFC_AppVersion = "1.1.0";
+constexpr const char* NFC_AppVersion = "1.2.0";
 
 /**
  * Color palette of the app: a dark graphite base with Nitro red/orange accents and

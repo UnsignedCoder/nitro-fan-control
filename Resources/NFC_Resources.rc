@@ -9,8 +9,8 @@ NFC_IDR_PAWNIO_LPCACPIEC RCDATA "../ThirdParty/PawnIOModules/LpcACPIEC.bin"
 NFC_IDR_PAWNIO_INTELMSR  RCDATA "../ThirdParty/PawnIOModules/IntelMSR.bin"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,1,0,0
- PRODUCTVERSION 1,1,0,0
+ FILEVERSION 1,2,0,0
+ PRODUCTVERSION 1,2,0,0
  FILEOS 0x40004L
  FILETYPE 0x1L
 BEGIN
@@ -20,9 +20,9 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Unsigned Hub"
             VALUE "FileDescription", "Nitro Fan Control"
-            VALUE "FileVersion", "1.1.0"
+            VALUE "FileVersion", "1.2.0"
             VALUE "ProductName", "Nitro Fan Control"
-            VALUE "ProductVersion", "1.1.0"
+            VALUE "ProductVersion", "1.2.0"
             VALUE "OriginalFilename", "NitroFanControl.exe"
             VALUE "InternalName", "NitroFanControl"
             VALUE "LegalCopyright", "Copyright (c) 2026 Unsigned Hub. MIT License."

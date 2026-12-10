@@ -17,6 +17,19 @@ FNFC_Settings::FNFC_Settings() {
     Fans[static_cast<int>(ENFC_FanId::Gpu)].Curve = FNFC_FanCurve::MakePreset(ENFC_CurvePreset::Balanced, ENFC_FanId::Gpu);
 }
 
+bool FNFC_Settings::GetSharedMode(ENFC_FanMode& OutMode) const {
+    OutMode = FanModes[0];
+    return std::all_of(FanModes.begin(), FanModes.end(), [&OutMode](ENFC_FanMode FanMode) { return FanMode == OutMode; });
+}
+
+bool FNFC_Settings::AnyFanInMode(ENFC_FanMode InMode) const {
+    return std::find(FanModes.begin(), FanModes.end(), InMode) != FanModes.end();
+}
+
+void FNFC_Settings::SetAllFanModes(ENFC_FanMode InMode) {
+    FanModes.fill(InMode);
+}
+
 std::wstring FNFC_Settings::GetSettingsDirectory() {
     PWSTR AppDataPath = nullptr;
     std::wstring Directory;
@@ -86,7 +99,10 @@ bool FNFC_Settings::Load(const std::wstring& FilePath) {
         const float FloatValue = static_cast<float>(atof(Value.c_str()));
 
         if (Key == "Mode") {
-            Mode = static_cast<ENFC_FanMode>(std::clamp(IntValue, 0, 2));
+            // v1.0/v1.1 stored one mode for both fans; per-fan keys written after it win.
+            SetAllFanModes(static_cast<ENFC_FanMode>(std::clamp(IntValue, 0, 2)));
+        } else if (Key == "CpuFanMode" || Key == "GpuFanMode") {
+            FanModes[Key == "CpuFanMode" ? 0 : 1] = static_cast<ENFC_FanMode>(std::clamp(IntValue, 0, 2));
         } else if (Key == "PollIntervalMs") {
             PollIntervalMs = std::clamp(IntValue, 250, 5000);
         } else if (Key == "HysteresisCelsius") {
@@ -158,7 +174,8 @@ bool FNFC_Settings::Load(const std::wstring& FilePath) {
 bool FNFC_Settings::Save(const std::wstring& FilePath) const {
     std::ostringstream Out;
     Out << "# Nitro Fan Control settings. Edited by the app; safe to hand-edit while it is closed.\n";
-    Out << "Mode=" << static_cast<int>(Mode) << "\n";
+    Out << "CpuFanMode=" << static_cast<int>(FanModes[0]) << "\n";
+    Out << "GpuFanMode=" << static_cast<int>(FanModes[1]) << "\n";
     Out << "PollIntervalMs=" << PollIntervalMs << "\n";
     Out << "HysteresisCelsius=" << HysteresisCelsius << "\n";
     Out << "RampUpPercentPerSecond=" << RampUpPercentPerSecond << "\n";

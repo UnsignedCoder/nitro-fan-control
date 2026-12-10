@@ -120,13 +120,15 @@ private:
      * @param Id             Unique id.
      * @param Labels         Segment labels.
      * @param Count          Number of segments.
-     * @param InOutSelected  Selected index; updated on click.
+     * @param InOutSelected  Selected index, or -1 for none (no highlight drawn); updated on click.
      * @param InOutHighlight Animated highlight position (segment units), owned by the caller.
      * @param Width          Total width in pixels.
      * @param Colors         Highlight color per segment.
+     * @param Height         Height in unscaled pixels.
      * @return True when the selection changed this frame.
      */
-    bool SegmentedControl(const char* Id, const char* const* Labels, int Count, int& InOutSelected, float& InOutHighlight, float Width, const ImU32* Colors);
+    bool SegmentedControl(const char* Id, const char* const* Labels, int Count, int& InOutSelected, float& InOutHighlight, float Width, const ImU32* Colors,
+                          float Height = 38.0f);
 
     /**
      * iOS-style toggle switch with its label on the left.
@@ -177,6 +179,7 @@ private:
     /** Animated highlight positions for the segmented controls. */
     float ModeHighlight = 1.0f;
     float CurveTabHighlight = 0.0f;
+    std::array<float, NFC_FanCount> FanModeHighlight = {1.0f, 1.0f};
 
     /** Smoothed values shown on the cards so numbers glide instead of jumping. */
     std::array<float, NFC_FanCount> DisplayedTemperature = {0.0f, 0.0f};

@@ -122,7 +122,7 @@ void FNFC_FanController::PersistSettings(const FNFC_Settings& SettingsToSave) {
     SettingsToSave.Save(SettingsPath);
 }
 
-bool FNFC_FanController::TakeManualControl(FNFC_Settings& ActiveSettings) {
+bool FNFC_FanController::TakeManualControl(FNFC_Settings& ActiveSettings, const std::array<bool, NFC_FanCount>& ManualFans) {
     namespace Ec = NFC_NitroEcLayout;
     bool bAllWritesSucceeded = true;
     bool bRestoreValuesChanged = false;
@@ -140,8 +140,11 @@ bool FNFC_FanController::TakeManualControl(FNFC_Settings& ActiveSettings) {
         bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::UnlockRegister, static_cast<uint8_t>(UnlockValue | Ec::UnlockBit));
     }
 
-    if (ActiveSettings.bDisableCoolBoostWhileManual) {
-        uint8_t CoolBoost = 0;
+    // CoolBoost only shapes Acer's automatic curve. Turn it off only while no fan is
+    // on that curve; a fan left on Auto keeps whatever boost the user had set.
+    const bool bAnyFanOnAuto = std::find(ManualFans.begin(), ManualFans.end(), false) != ManualFans.end();
+    uint8_t CoolBoost = 0;
+    if (ActiveSettings.bDisableCoolBoostWhileManual && !bAnyFanOnAuto) {
         if (EmbeddedController.ReadRegister(Ec::CoolBoostRegister, CoolBoost)) {
             if (ActiveSettings.SavedCoolBoostValue < 0) {
                 ActiveSettings.SavedCoolBoostValue = CoolBoost;
@@ -151,10 +154,13 @@ bool FNFC_FanController::TakeManualControl(FNFC_Settings& ActiveSettings) {
                 bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::CoolBoostRegister, 0);
             }
         }
+    } else if (ActiveSettings.SavedCoolBoostValue >= 0 && EmbeddedController.ReadRegister(Ec::CoolBoostRegister, CoolBoost)
+               && CoolBoost != static_cast<uint8_t>(ActiveSettings.SavedCoolBoostValue)) {
+        bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::CoolBoostRegister, static_cast<uint8_t>(ActiveSettings.SavedCoolBoostValue));
     }
 
-    bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::CpuFanModeRegister, Ec::CpuFanModeManual);
-    bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::GpuFanModeRegister, Ec::GpuFanModeManual);
+    bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::CpuFanModeRegister, ManualFans[0] ? Ec::CpuFanModeManual : Ec::CpuFanModeAuto);
+    bAllWritesSucceeded &= EmbeddedController.WriteRegister(Ec::GpuFanModeRegister, ManualFans[1] ? Ec::GpuFanModeManual : Ec::GpuFanModeAuto);
 
     if (bRestoreValuesChanged) {
         // Persist before anything else can go wrong, so a crash still restores correctly next start.
@@ -218,10 +224,15 @@ void FNFC_FanController::ControlLoop() {
     bool bFailsafeWasActive = false;
     std::array<float, NFC_FanCount> HysteresisTemperature = {-1.0f, -1.0f};
     std::array<float, NFC_FanCount> AppliedPercent = {0.0f, 0.0f};
+    // Per fan: was it driven from here last tick? A fan leaving Auto starts its ramp from its current speed.
+    std::array<bool, NFC_FanCount> bFanWasManual = {false, false};
+    // Which fans were driven from here on the previous tick, to tell a user mode change from the EC dropping control.
+    std::array<bool, NFC_FanCount> LastManualFans = {false, false};
 
     // A previous session that crashed in manual mode left restore values behind.
     // If the user is in Auto now, put the EC back the way it was right away.
-    if (ActiveSettings.Mode == ENFC_FanMode::Auto && ActiveSettings.SavedUnlockRegisterValue >= 0) {
+    ENFC_FanMode StartupMode = ENFC_FanMode::Curve;
+    if (ActiveSettings.GetSharedMode(StartupMode) && StartupMode == ENFC_FanMode::Auto && ActiveSettings.SavedUnlockRegisterValue >= 0) {
         NFC_LOG(LogFanControl, Warning, "Previous session did not exit cleanly; restoring EC registers");
         ReleaseManualControl(ActiveSettings);
     }
@@ -262,7 +273,6 @@ void FNFC_FanController::ControlLoop() {
         FNFC_ControllerSnapshot NewSnapshot;
         NewSnapshot.bDriverInstalled = Snapshot.bDriverInstalled;
         NewSnapshot.bEcAvailable = EmbeddedController.IsAvailable();
-        NewSnapshot.Mode = ActiveSettings.Mode;
 
         if (bCpuPrimaryReady && CpuMsrSensor->ReadTemperature(NewSnapshot.Cpu)) {
             NewSnapshot.bCpuValid = true;
@@ -330,10 +340,17 @@ void FNFC_FanController::ControlLoop() {
         // --- Target duty per fan ---
         // A safety override takes manual control even in Auto mode: Acer's own curve
         // is exactly what fails to max the fans under throttling.
-        const bool bWantManual = NewSnapshot.bEcAvailable && (ActiveSettings.Mode != ENFC_FanMode::Auto || bFailsafeActive);
+        // Each fan has its own mode register, so one fan can stay on Acer's curve while
+        // the other is driven from here.
+        std::array<bool, NFC_FanCount> ManualFans = {};
+        for (int FanIndex = 0; FanIndex < NFC_FanCount; ++FanIndex) {
+            ManualFans[FanIndex] = NewSnapshot.bEcAvailable && (ActiveSettings.FanModes[FanIndex] != ENFC_FanMode::Auto || bFailsafeActive);
+        }
+        const bool bWantManual = std::find(ManualFans.begin(), ManualFans.end(), true) != ManualFans.end();
         for (int FanIndex = 0; FanIndex < NFC_FanCount; ++FanIndex) {
             FNFC_FanState& Fan = NewSnapshot.Fans[FanIndex];
             const FNFC_FanSettings& FanSettings = ActiveSettings.Fans[FanIndex];
+            Fan.Mode = ActiveSettings.FanModes[FanIndex];
 
             float SourceCelsius = 0.0f;
             switch (FanSettings.Source) {
@@ -360,7 +377,7 @@ void FNFC_FanController::ControlLoop() {
             }
 
             float TargetPercent = 0.0f;
-            switch (ActiveSettings.Mode) {
+            switch (Fan.Mode) {
                 case ENFC_FanMode::Auto:  TargetPercent = 0.0f;                                         break;
                 case ENFC_FanMode::Curve: TargetPercent = FanSettings.Curve.Evaluate(EffectiveCelsius); break;
                 case ENFC_FanMode::Max:   TargetPercent = 100.0f;                                       break;
@@ -370,13 +387,15 @@ void FNFC_FanController::ControlLoop() {
             }
             Fan.TargetPercent = TargetPercent;
 
-            if (!bWantManual) {
+            if (!ManualFans[FanIndex]) {
                 // EC is driving; we don't know its duty, the UI estimates it from RPM.
                 Fan.AppliedPercent = -1.0f;
+                bFanWasManual[FanIndex] = false;
                 continue;
             }
             float& Applied = AppliedPercent[FanIndex];
-            if (!bHoldingManualControl) {
+            if (!bHoldingManualControl || !bFanWasManual[FanIndex]) {
+                bFanWasManual[FanIndex] = true;
                 // Fresh takeover: start the ramp from the fan's current speed (~7000 RPM at
                 // 100 %), so taking control never drops a spinning fan to 0 and back up.
                 Applied = std::clamp(Fan.Rpm / 70.0f, 0.0f, 100.0f);
@@ -400,11 +419,16 @@ void FNFC_FanController::ControlLoop() {
                                  && EmbeddedController.ReadRegister(Ec::CpuFanModeRegister, CpuMode)
                                  && EmbeddedController.ReadRegister(Ec::GpuFanModeRegister, GpuMode);
             NewSnapshot.UnlockRegisterValue = bStateRead ? UnlockValue : -1;
+            const uint8_t WantedCpuMode = ManualFans[0] ? Ec::CpuFanModeManual : Ec::CpuFanModeAuto;
+            const uint8_t WantedGpuMode = ManualFans[1] ? Ec::GpuFanModeManual : Ec::GpuFanModeAuto;
             const bool bEcInManual = bStateRead && (UnlockValue & Ec::UnlockBit) != 0
-                                  && CpuMode == Ec::CpuFanModeManual && GpuMode == Ec::GpuFanModeManual;
+                                  && CpuMode == WantedCpuMode && GpuMode == WantedGpuMode;
+            // A mode change by the user is expected; only an unprompted drop is worth a warning.
+            const bool bModesChanged = ManualFans != LastManualFans;
+            LastManualFans = ManualFans;
             if (!bEcInManual) {
-                const bool bWasHolding = bHoldingManualControl;
-                if (TakeManualControl(ActiveSettings) && bWasHolding) {
+                const bool bWasHolding = bHoldingManualControl && !bModesChanged;
+                if (TakeManualControl(ActiveSettings, ManualFans) && bWasHolding) {
                     // We already had control and the EC dropped it: resume from sleep or NitroSense interfering.
                     NFC_LOG(LogFanControl, Warning, "EC left manual mode (0x03=0x%02X, CPU 0x%02X, GPU 0x%02X); re-applied", UnlockValue, CpuMode, GpuMode);
                     if (std::chrono::duration<double>(Now - LastRecoveryNotifyTime).count() > RecoveryNotifyIntervalSeconds) {
@@ -412,15 +436,21 @@ void FNFC_FanController::ControlLoop() {
                         OnControlRecovered.Broadcast("The laptop reset its fan mode (sleep or NitroSense). Custom control was re-applied.");
                     }
                 } else if (!bWasHolding) {
-                    NFC_LOG(LogFanControl, Log, "Took manual fan control (0x03 was 0x%02X)", UnlockValue);
+                    NFC_LOG(LogFanControl, Log, "Took fan control (0x03 was 0x%02X): CPU fan %s, GPU fan %s", UnlockValue,
+                            ManualFans[0] ? "manual" : "Acer auto", ManualFans[1] ? "manual" : "Acer auto");
                 }
             }
             // Written every tick, not only on change: the EC silently reverts duty
-            // after some events and rewriting is cheap.
-            EmbeddedController.WriteRegister(Ec::CpuFanSpeedRegister, static_cast<uint8_t>(std::lround(AppliedPercent[0])));
-            EmbeddedController.WriteRegister(Ec::GpuFanSpeedRegister, static_cast<uint8_t>(std::lround(AppliedPercent[1])));
+            // after some events and rewriting is cheap. A fan left on Auto is not touched.
+            if (ManualFans[0]) {
+                EmbeddedController.WriteRegister(Ec::CpuFanSpeedRegister, static_cast<uint8_t>(std::lround(AppliedPercent[0])));
+            }
+            if (ManualFans[1]) {
+                EmbeddedController.WriteRegister(Ec::GpuFanSpeedRegister, static_cast<uint8_t>(std::lround(AppliedPercent[1])));
+            }
             NewSnapshot.bManualControlActive = true;
         } else {
+            LastManualFans = ManualFans;
             ReleaseManualControl(ActiveSettings);
             uint8_t UnlockValue = 0;
             NewSnapshot.UnlockRegisterValue = EmbeddedController.ReadRegister(Ec::UnlockRegister, UnlockValue) ? UnlockValue : -1;

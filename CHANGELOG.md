@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 (2026-12-10)
+
+- **Separate mode per fan.** The CPU and GPU fans can now each be on Auto, Custom or Max, like in NitroSense. For example, keep the CPU fan on your curve and pin the GPU fan at Max. The switch is next to "Follows" in the curve editor and applies to the fan tab you have open.
+- The big Auto / Custom / Max switch at the top still sets both fans at once. When the fans are in different modes, it shows no selection and the status chip lists each fan's mode.
+- A fan left on Auto stays fully on Acer's curve, including CoolBoost, while the other fan is driven by the app.
+- The tray menu entries are now labelled "Both fans", and the tray tooltip shows each fan's mode.
+- Settings from 1.0 and 1.1 carry over: the old single mode is applied to both fans.
+
 ## 1.1.0 (2026-12-10)
 
 - **The NitroSense key opens the app.** Pressing the NitroSense key brings the window up from the tray and to the front, so the key is useful again after uninstalling NitroSense. It's read as a normal keyboard key, so no Acer software is needed.

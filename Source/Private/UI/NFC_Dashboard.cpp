@@ -176,15 +176,19 @@ void FNFC_Dashboard::DrawHeader(FNFC_FanController& Controller, const FNFC_Contr
     ImGui::SetCursorScreenPos(Origin + ImVec2(Width - ModeWidth, 5 * S));
     static const char* const ModeLabels[] = {"Auto", "Custom", "Max"};
     static const ImU32 ModeColors[] = {NFC_Palette::Rgb(0x465066), NFC_Palette::AccentRed, NFC_Palette::AccentOrange};
-    int Mode = static_cast<int>(EditedSettings.Mode);
+    // Sets both fans at once; when they differ (set per fan in the curve editor) nothing is highlighted.
+    ENFC_FanMode SharedMode = ENFC_FanMode::Curve;
+    const bool bSharedMode = EditedSettings.GetSharedMode(SharedMode);
+    int Mode = bSharedMode ? static_cast<int>(SharedMode) : -1;
     ImGui::BeginDisabled(!State.bEcAvailable);
     if (SegmentedControl("##Mode", ModeLabels, 3, Mode, ModeHighlight, ModeWidth, ModeColors)) {
-        EditedSettings.Mode = static_cast<ENFC_FanMode>(Mode);
+        EditedSettings.SetAllFanModes(static_cast<ENFC_FanMode>(Mode));
         Controller.ApplySettings(EditedSettings, true);
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetItemTooltip("Auto: Acer's own fan curve\nCustom: your curves below\nMax: both fans at 100%%");
+        ImGui::SetItemTooltip("Sets both fans. Each fan can also have its own mode in the curve editor.\n\n"
+                              "Auto: Acer's own fan curve\nCustom: your curves below\nMax: fans at 100%%");
     }
 
     // --- Status chips ---
@@ -219,12 +223,18 @@ void FNFC_Dashboard::DrawHeader(FNFC_FanController& Controller, const FNFC_Contr
         char Text[160];
         snprintf(Text, sizeof(Text), "%s  \xC2\xB7  fans at 100%%", State.FailsafeReason.c_str());
         DrawChip(Text, NFC_Palette::Hot, true);
-    } else {
-        switch (State.Mode) {
+    } else if (State.Fans[0].Mode == State.Fans[1].Mode) {
+        switch (State.Fans[0].Mode) {
             case ENFC_FanMode::Auto:  DrawChip("Acer automatic control", NFC_Palette::TextDim, false);     break;
             case ENFC_FanMode::Curve: DrawChip("Custom curve active", NFC_Palette::Good, false);            break;
             case ENFC_FanMode::Max:   DrawChip("Maximum cooling", NFC_Palette::AccentOrange, false);        break;
         }
+    } else {
+        static const char* const ShortModeNames[] = {"Acer auto", "custom curve", "max"};
+        char Text[96];
+        snprintf(Text, sizeof(Text), "CPU fan: %s  \xC2\xB7  GPU fan: %s",
+                 ShortModeNames[static_cast<int>(State.Fans[0].Mode)], ShortModeNames[static_cast<int>(State.Fans[1].Mode)]);
+        DrawChip(Text, NFC_Palette::Good, false);
     }
     if (Context.bNitroSenseServiceRunning && State.bEcAvailable) {
         DrawChip("NitroSense service running", NFC_Palette::Warm, false);
@@ -383,7 +393,7 @@ void FNFC_Dashboard::DrawSensorCard(ENFC_FanId FanId, const FNFC_ControllerSnaps
         snprintf(Footer, sizeof(Footer), "Safety override  \xC2\xB7  100%%");
     } else if (!bManual) {
         snprintf(Footer, sizeof(Footer), "Acer automatic control");
-    } else if (State.Mode == ENFC_FanMode::Max) {
+    } else if (Fan.Mode == ENFC_FanMode::Max) {
         snprintf(Footer, sizeof(Footer), "Max mode  \xC2\xB7  100%%");
     } else {
         snprintf(Footer, sizeof(Footer), "Follows %s at %.0f\xC2\xB0  \xC2\xB7  target %.0f%%",
@@ -562,17 +572,50 @@ void FNFC_Dashboard::DrawCurveEditor(FNFC_FanController& Controller, const FNFC_
         FanSettings.Source = static_cast<ENFC_TemperatureSource>(Source);
         MarkSettingsChanged(Controller);
     }
-    ImGui::SameLine(0, 16 * S);
+    // --- This fan's own mode ---
+    ImGui::SameLine(0, 18 * S);
     ImGui::AlignTextToFramePadding();
-    if (EditedSettings.Mode != ENFC_FanMode::Curve) {
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(NFC_Palette::Warm), "Curves apply in Custom mode");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Switch to Custom")) {
-            EditedSettings.Mode = ENFC_FanMode::Curve;
+    ImGui::TextDisabled("Mode");
+    ImGui::SameLine();
+    {
+        static const char* const FanModeLabels[] = {"Auto", "Custom", "Max"};
+        static const ImU32 FanModeColors[] = {NFC_Palette::Rgb(0x465066), NFC_Palette::AccentRed, NFC_Palette::AccentOrange};
+        // Centre the shorter switch on the combo's line.
+        const float SwitchHeight = 30.0f;
+        const float LineHeight = ImGui::GetFrameHeight();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (LineHeight - SwitchHeight * S) * 0.5f);
+        int FanMode = static_cast<int>(EditedSettings.FanModes[SelectedCurveFan]);
+        ImGui::BeginDisabled(!State.bEcAvailable);
+        if (SegmentedControl("##FanMode", FanModeLabels, 3, FanMode, FanModeHighlight[SelectedCurveFan], 210 * S, FanModeColors, SwitchHeight)) {
+            EditedSettings.FanModes[SelectedCurveFan] = static_cast<ENFC_FanMode>(FanMode);
             Controller.ApplySettings(EditedSettings, true);
         }
-    } else {
-        ImGui::TextDisabled("Drag points  \xC2\xB7  double-click to add  \xC2\xB7  right-click to remove");
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetItemTooltip("Mode for the %s only.\nAuto: Acer's own curve\nCustom: this curve\nMax: 100%%",
+                                  SelectedCurveFan == 0 ? "CPU fan" : "GPU fan");
+        }
+    }
+
+    ImGui::SameLine(0, 16 * S);
+    ImGui::AlignTextToFramePadding();
+    // Pick the longest hint that fits the remaining width, so it is never cut off.
+    auto FirstThatFits = [](std::initializer_list<const char*> Candidates) -> const char* {
+        const float Room = ImGui::GetContentRegionAvail().x;
+        for (const char* Candidate : Candidates) {
+            if (ImGui::CalcTextSize(Candidate).x <= Room) {
+                return Candidate;
+            }
+        }
+        return nullptr;
+    };
+    if (EditedSettings.FanModes[SelectedCurveFan] != ENFC_FanMode::Curve) {
+        if (const char* Hint = FirstThatFits({"This curve applies in Custom mode", "Curve not active"})) {
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(NFC_Palette::Warm), "%s", Hint);
+        }
+    } else if (const char* Hint = FirstThatFits({"Drag points  \xC2\xB7  double-click to add  \xC2\xB7  right-click to remove",
+                                                 "Drag  \xC2\xB7  double-click adds  \xC2\xB7  right-click removes"})) {
+        ImGui::TextDisabled("%s", Hint);
     }
 
     // --- Plot ---
@@ -942,9 +985,11 @@ void FNFC_Dashboard::DrawOverlays() {
     ImGui::PopStyleColor();
 }
 
-bool FNFC_Dashboard::SegmentedControl(const char* Id, const char* const* Labels, int Count, int& InOutSelected, float& InOutHighlight, float Width, const ImU32* Colors) {
+bool FNFC_Dashboard::SegmentedControl(const char* Id, const char* const* Labels, int Count, int& InOutSelected, float& InOutHighlight, float Width, const ImU32* Colors,
+                                      float UnscaledHeight) {
     const float S = Scale;
-    const float Height = 38 * S;
+    const float Height = UnscaledHeight * S;
+    const float LabelSize = std::min(14.5f, UnscaledHeight * 0.42f) * S;
     const ImVec2 Position = ImGui::GetCursorScreenPos();
     const float SegmentWidth = Width / Count;
     ImDrawList* DrawList = ImGui::GetWindowDrawList();
@@ -959,29 +1004,30 @@ bool FNFC_Dashboard::SegmentedControl(const char* Id, const char* const* Labels,
             bChanged = true;
         }
     }
-    InOutHighlight += (static_cast<float>(InOutSelected) - InOutHighlight) * SmoothingAlpha(ImGui::GetIO().DeltaTime, 16.0f);
-
     DrawList->AddRectFilled(Position, Position + ImVec2(Width, Height), NFC_Palette::Rgb(0x11141B), Height * 0.5f);
     DrawList->AddRect(Position, Position + ImVec2(Width, Height), NFC_Palette::CardBorder, Height * 0.5f, 1 * S);
-    const int Lower = std::clamp(static_cast<int>(std::floor(InOutHighlight)), 0, Count - 1);
-    const int Upper = std::min(Lower + 1, Count - 1);
-    ImU32 HighlightColor = FNFC_Theme::LerpColor(Colors[Lower], Colors[Upper], InOutHighlight - Lower);
-    if (bDisabled) {
-        HighlightColor = FNFC_Theme::WithAlpha(HighlightColor, 0.35f);
+    if (InOutSelected >= 0) {
+        InOutHighlight += (static_cast<float>(InOutSelected) - InOutHighlight) * SmoothingAlpha(ImGui::GetIO().DeltaTime, 16.0f);
+        const int Lower = std::clamp(static_cast<int>(std::floor(InOutHighlight)), 0, Count - 1);
+        const int Upper = std::min(Lower + 1, Count - 1);
+        ImU32 HighlightColor = FNFC_Theme::LerpColor(Colors[Lower], Colors[Upper], InOutHighlight - Lower);
+        if (bDisabled) {
+            HighlightColor = FNFC_Theme::WithAlpha(HighlightColor, 0.35f);
+        }
+        const ImVec2 HighlightMin = Position + ImVec2(InOutHighlight * SegmentWidth + 3 * S, 3 * S);
+        const ImVec2 HighlightMax = HighlightMin + ImVec2(SegmentWidth - 6 * S, Height - 6 * S);
+        DrawList->AddRectFilled(HighlightMin - ImVec2(2 * S, -3 * S), HighlightMax + ImVec2(2 * S, 5 * S), FNFC_Theme::WithAlpha(HighlightColor, 0.18f), Height * 0.5f);
+        DrawList->AddRectFilled(HighlightMin, HighlightMax, HighlightColor, (Height - 6 * S) * 0.5f);
     }
-    const ImVec2 HighlightMin = Position + ImVec2(InOutHighlight * SegmentWidth + 3 * S, 3 * S);
-    const ImVec2 HighlightMax = HighlightMin + ImVec2(SegmentWidth - 6 * S, Height - 6 * S);
-    DrawList->AddRectFilled(HighlightMin - ImVec2(2 * S, -3 * S), HighlightMax + ImVec2(2 * S, 5 * S), FNFC_Theme::WithAlpha(HighlightColor, 0.18f), Height * 0.5f);
-    DrawList->AddRectFilled(HighlightMin, HighlightMax, HighlightColor, (Height - 6 * S) * 0.5f);
 
     const bool bHovered = ImGui::IsItemHovered();
     const int HoveredIndex = bHovered ? std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - Position.x) / SegmentWidth), 0, Count - 1) : -1;
     for (int Index = 0; Index < Count; ++Index) {
-        const ImVec2 Extent = Fonts.Semibold->CalcTextSizeA(14.5f * S, FLT_MAX, 0.0f, Labels[Index]);
+        const ImVec2 Extent = Fonts.Semibold->CalcTextSizeA(LabelSize, FLT_MAX, 0.0f, Labels[Index]);
         const ImVec2 TextPosition = Position + ImVec2(SegmentWidth * Index + (SegmentWidth - Extent.x) * 0.5f, (Height - Extent.y) * 0.5f);
         const bool bSelected = Index == InOutSelected;
         const ImU32 TextColor = bSelected ? NFC_Palette::Text : (Index == HoveredIndex ? NFC_Palette::Text : NFC_Palette::TextDim);
-        DrawList->AddText(Fonts.Semibold, 14.5f * S, TextPosition, bDisabled ? NFC_Palette::TextFaint : TextColor, Labels[Index]);
+        DrawList->AddText(Fonts.Semibold, LabelSize, TextPosition, bDisabled ? NFC_Palette::TextFaint : TextColor, Labels[Index]);
     }
     return bChanged;
 }

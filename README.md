@@ -35,8 +35,9 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
     <td>
       <h3>Draw your own curve</h3>
       One curve per fan. Drag points, double-click to add one, right-click to remove one. The live dot shows where each fan sits on its curve right now. Start from <b>Silent</b>, <b>Balanced</b> or <b>Performance</b>, and choose whether a fan follows the CPU, the GPU, or whichever is hotter.
+      <br><br>Each fan also has its <b>own mode</b>, like in NitroSense: keep the CPU fan on your curve while the GPU fan runs at <b>Max</b>, or leave one fan on Acer's <b>Auto</b>.
     </td>
-    <td width="58%"><img src="docs/images/curve-editor.png" alt="The fan curve editor with draggable points, a temperature-colored gradient fill and the critical zone"></td>
+    <td width="58%"><img src="docs/images/curve-editor.png" alt="The fan curve editor with the per-fan Auto, Custom and Max switch, draggable points, a temperature-colored gradient fill and the critical zone"></td>
   </tr>
   <tr>
     <td width="58%"><img src="docs/images/presets.png" alt="The My presets menu with saved fan setups and a box to save the current curves"></td>
@@ -77,6 +78,7 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
 ### And also
 
 - **Auto / Custom / Max** modes, one click away in the app or the tray menu. Auto hands control back to Acer's own curve.
+- **Separate mode per fan**, like NitroSense: keep the CPU fan on your curve while the GPU fan runs at Max, or leave one fan on Acer's auto. The top switch sets both fans at once.
 - **Stays in control.** If sleep or NitroSense flips the fans back to Acer's mode, the app re-applies your settings within a second. It flags Acer's NitroSense service when it's running and can stop it for you.
 - **Leaves no mess.** On exit, logoff, shutdown or a crash, the fans go back to Acer's automatic control. The EC values it changed are restored. They're saved to disk the moment they're captured, so even a power cut is repaired on the next start.
 - **Tray app.** The tooltip shows both temperatures and RPMs. Closing the window hides it to the tray.
@@ -86,7 +88,7 @@ NitroSense has a habit of not maxing the fans even when the CPU is already therm
 ## Getting started
 
 1. Install **PawnIO** from [pawnio.eu](https://pawnio.eu). It's the signed driver that gives the app access to the embedded controller and CPU sensors.
-2. Download `NitroFanControl-1.1.0-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
+2. Download `NitroFanControl-1.2.0-win64.zip` from the [latest release](https://github.com/UnsignedCoder/nitro-fan-control/releases/latest), unzip it anywhere, and run `NitroFanControl.exe`. It asks for administrator rights, because hardware access needs them.
 3. Pick **Custom** and shape the curves, or start from a preset. Changes apply instantly and save automatically.
 
 > [!NOTE]

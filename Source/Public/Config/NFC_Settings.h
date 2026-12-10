@@ -7,13 +7,13 @@
 #include <string>
 #include <vector>
 
-/** Who drives the fans. */
+/** Who drives a fan. Chosen per fan, so e.g. the CPU fan can follow a curve while the GPU fan runs at Max. */
 enum class ENFC_FanMode : uint8_t {
-    /** Hand control back to the EC (Acer's own curve, same as without this app). */
+    /** Hand the fan back to the EC (Acer's own curve, same as without this app). */
     Auto,
-    /** Follow the user's curves. */
+    /** Follow the user's curve. */
     Curve,
-    /** Pin both fans at 100 %. */
+    /** Pin the fan at 100 %. */
     Max
 };
 
@@ -85,8 +85,8 @@ struct FNFC_UserPreset {
 struct FNFC_Settings {
     // --- Control ---
 
-    /** Active control mode. Starts in Curve because that's why the app exists. */
-    ENFC_FanMode Mode = ENFC_FanMode::Curve;
+    /** Control mode per fan, indexed by ENFC_FanId. Starts in Curve because that's why the app exists. */
+    std::array<ENFC_FanMode, NFC_FanCount> FanModes = {ENFC_FanMode::Curve, ENFC_FanMode::Curve};
 
     /** Per-fan curve and source, indexed by ENFC_FanId. */
     std::array<FNFC_FanSettings, NFC_FanCount> Fans;
@@ -156,6 +156,22 @@ struct FNFC_Settings {
     int SavedCoolBoostValue = -1;
 
     FNFC_Settings();
+
+    /**
+     * Checks whether both fans share one mode.
+     * @param OutMode Receives the shared mode when there is one.
+     * @return False when the fans are in different modes.
+     */
+    bool GetSharedMode(ENFC_FanMode& OutMode) const;
+
+    /** @return True when at least one fan is in the given mode. */
+    bool AnyFanInMode(ENFC_FanMode InMode) const;
+
+    /**
+     * Puts every fan in the same mode (header switch and tray menu).
+     * @param InMode Mode for all fans.
+     */
+    void SetAllFanModes(ENFC_FanMode InMode);
 
     /**
      * Loads settings from disk over the defaults.

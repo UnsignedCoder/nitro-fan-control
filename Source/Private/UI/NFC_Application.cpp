@@ -501,8 +501,10 @@ void FNFC_Application::UpdateTrayIcon(bool bAdd) {
     if (State.bGpuValid) {
         swprintf_s(Gpu, L"%.0f°C", State.Gpu.Celsius);
     }
-    swprintf_s(IconData.szTip, L"Nitro Fan Control · %s\nCPU %s · %d RPM\nGPU %s · %d RPM%s",
-               ModeNames[static_cast<int>(State.Mode)], Cpu, State.Fans[0].Rpm, Gpu, State.Fans[1].Rpm,
+    // szTip holds 128 characters; this stays well under it.
+    swprintf_s(IconData.szTip, L"Nitro Fan Control\nCPU %s · %d RPM · %s\nGPU %s · %d RPM · %s%s",
+               Cpu, State.Fans[0].Rpm, ModeNames[static_cast<int>(State.Fans[0].Mode)],
+               Gpu, State.Fans[1].Rpm, ModeNames[static_cast<int>(State.Fans[1].Mode)],
                State.bFailsafeActive ? L"\nSafety override: fans 100%" : L"");
 
     static bool bIconAdded = false;
@@ -517,13 +519,16 @@ void FNFC_Application::UpdateTrayIcon(bool bAdd) {
 }
 
 void FNFC_Application::ShowTrayMenu() {
-    const ENFC_FanMode Mode = Controller.GetSettings().Mode;
+    // The tray switches both fans together; with mixed modes no entry is checked.
+    ENFC_FanMode Mode = ENFC_FanMode::Curve;
+    const bool bShared = Controller.GetSettings().GetSharedMode(Mode);
+    auto CheckFlag = [bShared, Mode](ENFC_FanMode Entry) { return bShared && Mode == Entry ? MF_CHECKED : 0u; };
     HMENU Menu = CreatePopupMenu();
     AppendMenuW(Menu, MF_STRING, TrayCommandShow, L"Open Nitro Fan Control");
     AppendMenuW(Menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(Menu, MF_STRING | (Mode == ENFC_FanMode::Auto ? MF_CHECKED : 0), TrayCommandAuto, L"Auto (Acer)");
-    AppendMenuW(Menu, MF_STRING | (Mode == ENFC_FanMode::Curve ? MF_CHECKED : 0), TrayCommandCurve, L"Custom curve");
-    AppendMenuW(Menu, MF_STRING | (Mode == ENFC_FanMode::Max ? MF_CHECKED : 0), TrayCommandMax, L"Max");
+    AppendMenuW(Menu, MF_STRING | CheckFlag(ENFC_FanMode::Auto), TrayCommandAuto, L"Both fans: Auto (Acer)");
+    AppendMenuW(Menu, MF_STRING | CheckFlag(ENFC_FanMode::Curve), TrayCommandCurve, L"Both fans: Custom curve");
+    AppendMenuW(Menu, MF_STRING | CheckFlag(ENFC_FanMode::Max), TrayCommandMax, L"Both fans: Max");
     AppendMenuW(Menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(Menu, MF_STRING, TrayCommandExit, L"Exit (fans back to Acer auto)");
     SetMenuDefaultItem(Menu, TrayCommandShow, FALSE);
@@ -543,7 +548,7 @@ void FNFC_Application::ShowTrayMenu() {
         case TrayCommandCurve:
         case TrayCommandMax: {
             FNFC_Settings Settings = Controller.GetSettings();
-            Settings.Mode = Command == TrayCommandAuto ? ENFC_FanMode::Auto : (Command == TrayCommandCurve ? ENFC_FanMode::Curve : ENFC_FanMode::Max);
+            Settings.SetAllFanModes(Command == TrayCommandAuto ? ENFC_FanMode::Auto : (Command == TrayCommandCurve ? ENFC_FanMode::Curve : ENFC_FanMode::Max));
             Controller.ApplySettings(Settings, true);
             break;
         }

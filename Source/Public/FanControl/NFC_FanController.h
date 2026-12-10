@@ -17,6 +17,9 @@
 
 /** Live state of one fan, published every control tick. */
 struct FNFC_FanState {
+    /** Mode this fan is in this tick (before any safety override). */
+    ENFC_FanMode Mode = ENFC_FanMode::Auto;
+
     /** Temperature the fan's curve is following this tick (after source selection). */
     float SourceTemperatureCelsius = 0.0f;
 
@@ -57,9 +60,6 @@ struct FNFC_ControllerSnapshot {
     // --- Fans ---
 
     std::array<FNFC_FanState, NFC_FanCount> Fans;
-
-    /** Mode in effect this tick. */
-    ENFC_FanMode Mode = ENFC_FanMode::Auto;
 
     /** True while we hold the EC in manual mode. */
     bool bManualControlActive = false;
@@ -171,12 +171,13 @@ private:
     void ControlLoop();
 
     /**
-     * Unlocks the EC and switches both fans to manual mode, saving the values to
-     * restore later. Used on entering Curve/Max and to re-assert after the EC drops it.
-     * @param Settings Active settings; the saved restore values are written into it.
+     * Unlocks the EC and puts each fan in manual or automatic mode, saving the values
+     * to restore later. Used on entering Curve/Max and to re-assert after the EC drops it.
+     * @param Settings   Active settings; the saved restore values are written into it.
+     * @param ManualFans Per fan: true to drive it from this app, false to leave it on Acer's curve.
      * @return True when every register write succeeded.
      */
-    bool TakeManualControl(FNFC_Settings& Settings);
+    bool TakeManualControl(FNFC_Settings& Settings, const std::array<bool, NFC_FanCount>& ManualFans);
 
     /**
      * Returns both fans to EC auto mode and restores 0x03 and CoolBoost.
